@@ -19,3 +19,10 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - Le serveur SFTP local ne constitue pas un test de bout en bout du multiplexage OpenSSH. Ce dernier nécessite une machine de recette avec SSH fonctionnel.
 - Test navigateur avec API Tauri simulée : terminal, navigation SFTP, édition/sauvegarde, supervision et exécution multiserveur réussis. Les dialogues natifs et les transferts via SSH restent à valider sur une machine réelle.
 - La compilation desktop v0.3.0 sera vérifiée par GitHub Actions ; les paquets v0.2.0 ont réussi leur compilation.
+
+## 0.4.0
+
+- Rust : 6 tests réussis, dont un transfert récursif réel via le protocole SFTP (dossiers imbriqués et vides, fichiers binaires et vides, refus de réécriture, de liens symboliques et test de l'annulation avant création).
+- JavaScript : 7 tests réussis, build Vite réussi.
+- Test navigateur avec API Tauri simulée : deux panneaux, sélection multiple, transferts d'envoi et de téléchargement, glisser-déposer interne, édition distante et supervision.
+- La chaîne de compilation desktop et publication GitHub Releases sera vérifiée par GitHub Actions. Pas encore de test SSH distant sur un système graphique réel. Les données de la capture d'écran sont simulées.

@@ -72,10 +72,10 @@ impl RemoteSftp {
         let mut child=self.child;let _=timeout(Duration::from_secs(3),child.wait()).await;
     }
 }
-fn checked(path:&str)->Result<&Path>{
+pub(crate) fn checked(path:&str)->Result<&Path>{
     if path.is_empty()||path.len()>8192||path.chars().any(|c|c.is_control()){return Err("Chemin invalide".into())}Ok(Path::new(path))
 }
-fn path_string(p:&Path)->Result<String>{p.to_str().filter(|s|!s.chars().any(|c|c.is_control())).map(str::to_owned).ok_or("Nom non UTF-8 ou contenant un caractère de contrôle".into())}
+pub(crate) fn path_string(p:&Path)->Result<String>{p.to_str().filter(|s|!s.chars().any(|c|c.is_control())).map(str::to_owned).ok_or("Nom non UTF-8 ou contenant un caractère de contrôle".into())}
 #[derive(Serialize)] pub struct Entry{pub name:String,pub path:String,pub kind:String,pub size:Option<u64>,pub permissions:Option<String>}
 #[derive(Serialize)] pub struct Directory{pub path:String,pub entries:Vec<Entry>,pub omitted:usize}
 pub async fn list(sftp:&Sftp,path:&str)->Result<Directory>{
@@ -97,10 +97,10 @@ pub async fn list(sftp:&Sftp,path:&str)->Result<Directory>{
     out.sort_by(|a,b| (a.kind!="directory",&a.name).cmp(&(b.kind!="directory",&b.name)));
     Ok(Directory{path:path_string(&base)?,entries:out,omitted})
 }
-fn private_permissions()->Permissions {
+pub(crate) fn private_permissions()->Permissions {
     let mut p=Permissions::new();p.set_read_by_owner(true).set_write_by_owner(true);p
 }
-async fn regular(sftp:&Sftp,path:&Path)->Result<MetaData>{
+pub(crate) async fn regular(sftp:&Sftp,path:&Path)->Result<MetaData>{
     let m=sftp.fs().symlink_metadata(path).await.map_err(err)?;
     if !m.file_type().is_some_and(|t|t.is_file()){return Err("Seuls les fichiers réguliers (hors liens symboliques) sont pris en charge".into())}
     Ok(m)

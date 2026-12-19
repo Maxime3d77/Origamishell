@@ -1,13 +1,20 @@
-# OrigamiShell v0.3.0-alpha
-
-**Your infrastructure. Your freedom.**
+<p align="center">
+  <img src="src-tauri/icons/icon.png" alt="Logo OrigamiShell" width="128" height="128">
+</p>
+<h1 align="center">OrigamiShell</h1>
+<p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
+<p align="center">v0.4.0-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
 
-Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell).
+Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) · [Téléchargements / Releases](https://github.com/Maxime3d77/Origamishell/releases) · [Compilations / Actions](https://github.com/Maxime3d77/Origamishell/actions).
 
-> Version alpha : archive du code source. Le moteur Rust et l'interface web ont été testés ; la compilation du binaire desktop et un test SSH de bout en bout sur les distributions cibles sont à réaliser avant utilisation en production.
+![Aperçu du gestionnaire SFTP à deux panneaux](docs/images/sftp-preview.png)
+
+*Aperçu de l'interface avec des données de démonstration.*
+
+> Version alpha : utilisez des machines et secrets de recette. Les paquets sont construits sur GitHub Actions. Un test SSH de bout en bout sur les distributions cibles et un audit de sécurité restent nécessaires.
 
 ## Fonctions disponibles dans cette version
 
@@ -19,6 +26,15 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell).
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Thèmes Midnight, Nord et clair ; police réglable ; couleurs ANSI.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.0-alpha
+
+- **Gestionnaire SFTP à deux panneaux** : ordinateur local et serveur distant, chemins, filtres, sélections multiples et dossiers.
+- Envoi et téléchargement de fichiers et d'arborescences complètes, via les flèches ou par glisser-déposer entre panneaux. Sélection native de fichiers également disponible.
+- File de transferts avec progression, taille totale, débit moyen, erreurs individuelles et annulation. Aucun écrasement ou fusion de dossiers existants.
+- Préparation de chaque arborescence avant transfert (10 000 éléments, 64 niveaux par sélection ; liens symboliques, fichiers spéciaux et noms non UTF-8/contrôles refusés). Les fichiers et dossiers créés ont des permissions privées ; les attributs de la source ne sont pas reproduits.
+- En cas d'annulation, d'échec ou de délai d'une heure par sélection, les données partielles restent en place afin de ne pas supprimer automatiquement des fichiers. Vérifiez-les avant de relancer. La reprise partielle n'est pas encore implémentée.
+- Logo placé en haut du README GitHub. Préversion DEB et AppImage publiée automatiquement dans Releases après réussite des deux builds.
 
 ## Nouveautés 0.3.0-alpha
 
@@ -118,9 +134,10 @@ cargo test --locked --manifest-path core/Cargo.toml
 
 ## Roadmap
 
-- 0.3 : SFTP graphique, édition distante, supervision, multiserveur, couleur intelligente (livré dans cette version).
-- 0.4 : synchronisation Nextcloud/WebDAV chiffrée, gestion des conflits et import/export.
-- 0.5 : intégration directe des clés privées du coffre, bastions et tunnels, commandes enregistrées.
+- 0.3 : SFTP graphique, édition distante, supervision, multiserveur, couleur intelligente.
+- 0.4 : gestionnaire de fichiers à deux panneaux, transferts d'arborescences, file et progression.
+- 0.5 : synchronisation Nextcloud/WebDAV chiffrée, gestion des conflits et import/export.
+- 0.6 : intégration directe des clés privées du coffre, bastions et tunnels, commandes enregistrées.
 - 0.9 : mises à jour GitHub signées sans root, tests multi-distributions, version anglaise.
 
 ## Licence
@@ -128,6 +145,8 @@ cargo test --locked --manifest-path core/Cargo.toml
 GPL-3.0-or-later. Voir LICENSE. Les bibliothèques conservent leurs licences respectives.
 
 ## Télécharger un paquet déjà compilé
+
+Consultez [Releases](https://github.com/Maxime3d77/Origamishell/releases) pour les préversions et leurs sommes SHA-256. Si la dernière compilation est encore en cours, utilisez une préversion précédente.
 
 L'onglet [Actions](https://github.com/Maxime3d77/Origamishell/actions) génère les paquets Linux x86_64 DEB et AppImage à chaque commit sur `main`. Ouvrez le dernier build réussi, puis téléchargez l'artefact correspondant. GitHub distribue les artefacts sous forme de ZIP : extrayez le paquet avant installation.
 
@@ -144,4 +163,4 @@ chmod +x OrigamiShell*.AppImage
 ./OrigamiShell*.AppImage
 ```
 
-Ces fichiers sont des préversions alpha : testez-les d'abord sur une machine de recette. Les paquets ne sont pas encore des mises à jour signées.
+Ces fichiers sont des préversions alpha : testez-les d'abord sur une machine de recette. Les sommes SHA-256 permettent de contrôler l'intégrité, mais ne remplacent pas une signature ; les paquets ne sont pas encore des mises à jour signées.

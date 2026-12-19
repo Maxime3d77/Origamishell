@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0-alpha
+
+- Logo GitHub dans le README.
+- Deux panneaux SFTP, sélection multiple et glisser-déposer interne.
+- Transferts récursifs, file d'attente, progression et annulation.
+- Protection contre l'écrasement et refus des liens symboliques.
+- Publication automatisée des préversions GitHub (DEB, AppImage et SHA-256).
+
 ## 0.3.0-alpha
 
 - Identité applicative et icônes Linux renouvelées.

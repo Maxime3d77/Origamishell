@@ -36,3 +36,44 @@ jobs:
           name: origamishell-linux-x86_64-${{ matrix.bundle }}
           path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*
           if-no-files-found: error
+  prerelease:
+    needs: package
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    concurrency:
+      group: origamishell-prerelease
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: origamishell-linux-x86_64-*
+          path: packages
+          merge-multiple: true
+      - name: Publish immutable alpha packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v${version}-alpha"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag existe déjà : aucune publication ni substitution."
+            exit 0
+          fi
+          cd packages
+          shopt -s nullglob
+          deb=( *.deb )
+          appimage=( *.AppImage )
+          [[ ${#deb[@]} -eq 1 && ${#appimage[@]} -eq 1 ]]
+          sha256sum -- "${deb[0]}" "${appimage[0]}" > SHA256SUMS.txt
+          gh release create "$tag" "${deb[0]}" "${appimage[0]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "OrigamiShell $tag" --notes "Préversion Linux x86_64. Utilisez une machine de recette. Les sommes SHA-256 ne sont pas une signature."

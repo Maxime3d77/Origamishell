@@ -1,0 +1,204 @@
+//! Local/distant transfer planning and copying. Never merge into existing destinations.
+use crate::{err, Result, remote::{self,Directory,Entry}};
+use bytes::BytesMut;
+use openssh_sftp_client::{Sftp,metadata::Permissions};
+use serde::{Deserialize,Serialize};
+use std::{path::{Path,PathBuf},os::unix::fs::PermissionsExt,sync::atomic::{AtomicBool,Ordering},time::{Instant,Duration}};
+use tokio::{fs,io::{AsyncReadExt,AsyncWriteExt}};
+const MAX_ITEMS:usize=10_000;
+const MAX_DEPTH:usize=64;
+const CHUNK:u32=32_768;
+
+fn absolute(s:&str)->Result<&Path>{
+    let p=remote::checked(s)?;
+    if !p.is_absolute(){return Err("Chemin absolu requis".into())}
+    Ok(p)
+}
+fn local_path(s:&str)->Result<PathBuf>{
+    if s=="."||s=="~"{return std::env::var_os("HOME").map(PathBuf::from).ok_or("Dossier personnel indisponible".into())}
+    Ok(absolute(s)?.to_owned())
+}
+pub async fn local_list(path:&str)->Result<Directory>{
+    let base=fs::canonicalize(local_path(path)?).await.map_err(err)?;
+    let mut iter=fs::read_dir(&base).await.map_err(err)?;
+    let mut entries=Vec::new();let mut omitted=0;
+    while let Some(e)=iter.next_entry().await.map_err(err)?{
+        let name=match remote::path_string(Path::new(&e.file_name())){Ok(n)=>n,Err(_)=>{omitted+=1;continue}};
+        let m=fs::symlink_metadata(e.path()).await.map_err(err)?;let t=m.file_type();
+        let kind=if t.is_dir(){"directory"}else if t.is_file(){"file"}else if t.is_symlink(){"symlink"}else{"other"};
+        entries.push(Entry{name,path:remote::path_string(&e.path())?,kind:kind.into(),size:Some(m.len()),permissions:Some(format!("{:04o}",m.permissions().mode()&0o7777))});
+        if entries.len()>=20_000{return Err("Répertoire de plus de 20 000 entrées".into())}
+    }
+    entries.sort_by(|a,b|(a.kind!="directory",&a.name).cmp(&(b.kind!="directory",&b.name)));
+    Ok(Directory{path:remote::path_string(&base)?,entries,omitted})
+}
+pub async fn local_mkdir(path:&str)->Result<()>{
+    fs::DirBuilder::new().mode(0o700).create(absolute(path)?).await.map_err(err)
+}
+#[derive(Clone,Copy,Debug,Deserialize,PartialEq)]
+#[serde(rename_all="lowercase")]
+pub enum Direction{Upload,Download}
+#[derive(Clone,Serialize,Debug)]
+#[serde(rename_all="camelCase")]
+pub struct Progress{
+    pub phase:&'static str,pub current:String,pub bytes:u64,pub total_bytes:u64,
+    pub done:usize,pub total_items:usize,
+}
+#[derive(Serialize,Debug)]
+#[serde(rename_all="camelCase")]
+pub struct TransferResult{pub bytes:u64,pub items:usize}
+struct Planned{source:PathBuf,dest:PathBuf,dir:bool,size:u64}
+fn check_cancel(cancel:&AtomicBool)->Result<()>{
+    if cancel.load(Ordering::Relaxed){Err("Transfert annulé ; conservez ou supprimez les éléments partiels après vérification.".into())}else{Ok(())}
+}
+fn safe_child(base:&Path,name:&str)->Result<PathBuf>{
+    if name.is_empty()||name=="."||name==".."||name.contains('/')||name.chars().any(|c|c.is_control()){return Err("Nom de fichier non pris en charge".into())}
+    Ok(base.join(name))
+}
+fn unsupported(p:&Path)->String{format!("Lien symbolique ou type de fichier non pris en charge : {}",p.display())}
+async fn plan(sftp:&Sftp,direction:Direction,source:&Path,dest:&Path,cancel:&AtomicBool)->Result<(Vec<Planned>,u64)>{
+    let mut pending=vec![(source.to_owned(),dest.to_owned(),0usize)];
+    let mut out=Vec::new();let mut total=0u64;
+    while let Some((src,dst,depth))=pending.pop(){
+        check_cancel(cancel)?;
+        if depth>MAX_DEPTH||out.len()+pending.len()>=MAX_ITEMS{return Err("Arborescence limitée à 10 000 éléments et 64 niveaux par transfert".into())}
+        // lstat on both sides: no symlinks or special files in recursive transfers.
+        let (is_dir,size)=match direction{
+            Direction::Upload=>{let m=fs::symlink_metadata(&src).await.map_err(err)?;if m.is_dir(){(true,0)}else if m.is_file(){(false,m.len())}else{return Err(unsupported(&src))}},
+            Direction::Download=>{let m=sftp.fs().symlink_metadata(&src).await.map_err(err)?;let t=m.file_type().ok_or_else(||unsupported(&src))?;if t.is_dir(){(true,0)}else if t.is_file(){(false,m.len().ok_or("Taille distante indisponible")?)}else{return Err(unsupported(&src))}},
+        };
+        if is_dir{
+            let d=match direction{Direction::Upload=>local_list(&remote::path_string(&src)?).await?,Direction::Download=>remote::list(sftp,&remote::path_string(&src)?).await?};
+            if d.omitted>0{return Err("Un dossier contient des noms non pris en charge : aucun transfert démarré".into())}
+            if out.len()+pending.len()+d.entries.len()+1>MAX_ITEMS{return Err("Limite de 10 000 éléments atteinte".into())}
+            for e in d.entries.into_iter().rev(){pending.push((safe_child(&src,&e.name)?,safe_child(&dst,&e.name)?,depth+1))}
+        }
+        total=total.checked_add(size).ok_or("Taille totale trop importante")?;
+        out.push(Planned{source:src,dest:dst,dir:is_dir,size});
+    }
+    Ok((out,total))
+}
+async fn copy_file(sftp:&Sftp,dir:Direction,p:&Planned,cancel:&AtomicBool,mut tick:impl FnMut(u64))->Result<u64>{
+    check_cancel(cancel)?;
+    let mut nbytes=0u64;
+    match dir{
+        Direction::Upload=>{
+            let m=fs::symlink_metadata(&p.source).await.map_err(err)?;
+            if !m.is_file()||m.len()!=p.size{return Err("Le fichier local a changé depuis la préparation".into())}
+            let mut f=fs::File::open(&p.source).await.map_err(err)?;
+            let fm=f.metadata().await.map_err(err)?;
+            if !fm.is_file()||fm.len()!=p.size{return Err("Le fichier local a changé".into())}
+            let mut rf=sftp.options().write(true).create_new(true).open(&p.dest).await.map_err(err)?;
+            rf.set_permissions(remote::private_permissions()).await.map_err(err)?;
+            let mut b=[0u8;CHUNK as usize];
+            loop{
+                check_cancel(cancel)?;
+                let n=f.read(&mut b).await.map_err(err)?;if n==0{break;}
+                if nbytes+n as u64>p.size{return Err("La taille du fichier source a changé".into())}
+                rf.write_all(&b[..n]).await.map_err(err)?;nbytes+=n as u64;tick(nbytes);
+            }
+            if sftp.support_fsync(){rf.sync_all().await.map_err(err)?;}
+            rf.close().await.map_err(err)?;
+        }
+        Direction::Download=>{
+            let m=remote::regular(sftp,&p.source).await?;
+            if m.len()!=Some(p.size){return Err("Le fichier distant a changé depuis la préparation".into())}
+            let mut rf=sftp.open(&p.source).await.map_err(err)?;
+            let mut f=fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p.dest).await.map_err(err)?;
+            loop{
+                check_cancel(cancel)?;
+                let Some(b)=rf.read(CHUNK,BytesMut::new()).await.map_err(err)? else{break;};
+                if nbytes+b.len() as u64>p.size{return Err("La taille du fichier source a changé".into())}
+                f.write_all(&b).await.map_err(err)?;nbytes+=b.len() as u64;tick(nbytes);
+            }
+            f.sync_all().await.map_err(err)?;rf.close().await.map_err(err)?;
+        }
+    }
+    if nbytes!=p.size{return Err("La taille du fichier source a changé".into())}
+    Ok(nbytes)
+}
+pub async fn transfer(sftp:&Sftp,direction:Direction,source:&str,dest:&str,cancel:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
+    let src=absolute(source)?;let dst=absolute(dest)?;
+    if src.file_name().is_none()||dst.file_name().is_none(){return Err("Sélectionnez un fichier ou un sous-dossier, pas la racine".into())}
+    emit(Progress{phase:"planning",current:source.into(),bytes:0,total_bytes:0,done:0,total_items:0});
+    let (items,total_bytes)=plan(sftp,direction,src,dst,cancel).await?;
+    let total_items=items.len();let mut bytes=0u64;let mut done=0usize;
+    for p in items{
+        check_cancel(cancel)?;
+        let current=remote::path_string(&p.source)?;
+        emit(Progress{phase:"copying",current:current.clone(),bytes,total_bytes,done,total_items});
+        let result=if p.dir{
+            match direction{
+                Direction::Upload=>{
+                    // Check again before creating a destination directory.
+                    if !fs::symlink_metadata(&p.source).await.map_err(err)?.is_dir(){return Err(unsupported(&p.source))}
+                    let mut perms=Permissions::new();perms.set_read_by_owner(true).set_write_by_owner(true).set_execute_by_owner(true);
+                    sftp.fs().dir_builder().permissions(perms).create(&p.dest).await.map_err(err)
+                }
+                Direction::Download=>{
+                    let m=sftp.fs().symlink_metadata(&p.source).await.map_err(err)?;
+                    if !m.file_type().is_some_and(|t|t.is_dir()){return Err(unsupported(&p.source))}
+                    fs::DirBuilder::new().mode(0o700).create(&p.dest).await.map_err(err)
+                }
+            }.map(|_|0)
+        }else{
+            let mut last=Instant::now();
+            copy_file(sftp,direction,&p,cancel,|n|{
+                if last.elapsed()>=Duration::from_millis(150){
+                    emit(Progress{phase:"copying",current:current.clone(),bytes:bytes+n,total_bytes,done,total_items});
+                    last=Instant::now();
+                }
+            }).await
+        };
+        bytes+=result.map_err(|e|format!("{} → {} : {e}. Vérifiez les fichiers ou dossiers éventuellement partiels.",p.source.display(),p.dest.display()))?;
+        done+=1;
+        emit(Progress{phase:"copying",current,bytes,total_bytes,done,total_items});
+    }
+    Ok(TransferResult{bytes,items:done})
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use std::process::Stdio;
+    #[tokio::test]
+    async fn recursive_real_sftp(){
+        let server="/usr/lib/openssh/sftp-server";
+        if !Path::new(server).exists(){return;}
+        let tmp=tempfile::tempdir().unwrap();
+        let base=tmp.path();
+        let src=base.join("source");
+        fs::create_dir_all(src.join("nested/empty")).await.unwrap();
+        fs::write(src.join("nested/data.txt"),vec![42u8;70_000]).await.unwrap();
+        fs::write(src.join("empty.txt"),[]).await.unwrap();
+        let remote_dst=base.join("remote");let local_dst=base.join("local");
+        let child=tokio::process::Command::new(server).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().unwrap();
+        let remote=remote::RemoteSftp::from_child(child).await.unwrap();
+        let path=|p:&Path|p.to_str().unwrap().to_string();
+        let cancel=AtomicBool::new(false);let mut progress=Vec::new();
+        let up=transfer(&remote.client,Direction::Upload,&path(&src),&path(&remote_dst),&cancel,|p|progress.push(p)).await.unwrap();
+        assert_eq!(up.bytes,70_000);assert_eq!(up.items,5);assert_eq!(progress.last().unwrap().done,5);
+        let down=transfer(&remote.client,Direction::Download,&path(&remote_dst),&path(&local_dst),&cancel,|_|{}).await.unwrap();
+        assert_eq!(down.bytes,70_000);assert!(local_dst.join("nested/empty").is_dir());
+        assert_eq!(fs::read(local_dst.join("nested/data.txt")).await.unwrap(),vec![42u8;70_000]);
+        assert!(transfer(&remote.client,Direction::Download,&path(&remote_dst),&path(&local_dst),&cancel,|_|{}).await.is_err());
+        let forbidden=base.join("forbidden");
+        std::os::unix::fs::symlink(src.join("empty.txt"),src.join("link")).unwrap();
+        assert!(transfer(&remote.client,Direction::Upload,&path(&src),&path(&forbidden),&cancel,|_|{}).await.is_err());
+        assert!(!forbidden.exists());
+        // A cancelled queue retains only already-created entries.
+        let interrupted=base.join("interrupted");
+        assert!(transfer(&remote.client,Direction::Download,&path(&remote_dst),&path(&interrupted),&cancel,|p|{
+            if p.done==1{cancel.store(true,Ordering::Relaxed);}
+        }).await.is_err());
+        assert!(interrupted.is_dir());
+        assert_eq!(std::fs::read_dir(&interrupted).unwrap().count(),0);
+        cancel.store(true,Ordering::Relaxed);
+        assert!(transfer(&remote.client,Direction::Download,&path(&remote_dst),&path(&forbidden),&cancel,|_|{}).await.is_err());
+        assert!(!forbidden.exists());
+        // Tauri requires Send command futures.
+        fn must_send<T: Send>(_:T){}
+        must_send(transfer(&remote.client,Direction::Upload,&path(&src),&path(&forbidden),&cancel,|_|{}));
+        remote.finish().await;
+    }
+}

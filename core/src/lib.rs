@@ -254,3 +254,5 @@ mod tests {
 pub mod vault;
 
 pub mod remote;
+
+pub mod transfer;

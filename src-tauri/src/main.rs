@@ -1,9 +1,9 @@
-use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote};
+use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer};
 use tauri::{ipc::Channel, Manager, State};
-use std::{path::PathBuf, sync::{Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
 
-struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>> }
+struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>> }
 #[tauri::command]
 fn load_config(state: State<AppState>) -> Result<Config, String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
@@ -54,6 +54,41 @@ async fn vault_insert_password(state: State<'_, AppState>, id: String, session_i
     let password=state.vault.lock().map_err(|e|e.to_string())?.password(&id)?;
     let sessions=state.sessions.clone();
     tauri::async_runtime::spawn_blocking(move||sessions.write(&session_id,&password)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn local_list(path:String)->Result<remote::Directory,String>{
+    transfer::local_list(&path).await
+}
+#[tauri::command]
+async fn local_mkdir(path:String)->Result<(),String>{
+    transfer::local_mkdir(&path).await
+}
+#[tauri::command]
+fn transfer_cancel(state:State<AppState>,transfer_id:String)->Result<(),String>{
+    let map=state.transfers.lock().map_err(|e|e.to_string())?;
+    if let Some(flag)=map.get(&transfer_id){flag.store(true,Ordering::Relaxed);}
+    Ok(())
+}
+#[tauri::command]
+async fn sftp_transfer(state:State<'_,AppState>,session_id:String,transfer_id:String,direction:transfer::Direction,source:String,dest:String,progress:Channel<transfer::Progress>)->Result<transfer::TransferResult,String>{
+    if transfer_id.is_empty()||transfer_id.len()>128{return Err("Identifiant de transfert invalide".into())}
+    let control=state.sessions.remote(&session_id)?;
+    let flag=Arc::new(AtomicBool::new(false));
+    {
+        let mut map=state.transfers.lock().map_err(|e|e.to_string())?;
+        if map.len()>=4||map.contains_key(&transfer_id){return Err("Trop de transferts simultanés ou identifiant déjà utilisé".into())}
+        map.insert(transfer_id.clone(),flag.clone());
+    }
+    let result=async{
+        let conn=control.sftp().await?;
+        let result=tokio::select! {
+            r=tokio::time::timeout(Duration::from_secs(3600),transfer::transfer(&conn.client,direction,&source,&dest,&flag,|event|{if progress.send(event).is_err(){flag.store(true,Ordering::Relaxed)}}))=>r.unwrap_or_else(|_|Err("Délai de transfert dépassé ; vérifiez les éléments partiels.".into())),
+            _=async{while !flag.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(250)).await;}}=>Err("Transfert annulé ; vérifiez les éléments partiels.".into()),
+        };
+        conn.finish().await;result
+    }.await;
+    state.transfers.lock().map_err(|e|e.to_string())?.remove(&transfer_id);
+    result
 }
 #[tauri::command]
 async fn sftp_list(state:State<'_,AppState>,session_id:String,path:String)->Result<remote::Directory,String>{
@@ -117,12 +152,12 @@ fn main() {
                 let Some(v)=weak.upgrade() else{break;};
                 if let Ok(mut guard)=v.lock(){guard.expire();};
             });
-            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault });
+            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor])
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) { let state=window.state::<AppState>(); state.sessions.close_all(); if let Ok(mut v)=state.vault.lock(){v.lock();}; }
+            if matches!(event, tauri::WindowEvent::Destroyed) { let state=window.state::<AppState>(); state.sessions.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
         })
         .run(tauri::generate_context!())
         .expect("OrigamiShell: lancement impossible");
