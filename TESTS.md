@@ -26,3 +26,10 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - JavaScript : 7 tests réussis, build Vite réussi.
 - Test navigateur avec API Tauri simulée : deux panneaux, sélection multiple, transferts d'envoi et de téléchargement, glisser-déposer interne, édition distante et supervision.
 - La chaîne de compilation desktop et publication GitHub Releases sera vérifiée par GitHub Actions. Pas encore de test SSH distant sur un système graphique réel. Les données de la capture d'écran sont simulées.
+
+## 0.4.1
+
+- Rust : 6 tests réussis, compatibilité de la configuration existante conservée (option CRT désactivée par défaut).
+- JavaScript : 8 tests réussis, dont contrôle des 16 couleurs ANSI, contraste d'au moins 4,5:1 des couleurs sémantiques sur le fond terminal et repli pour thème inconnu. Build Vite réussi.
+- Test navigateur avec API Tauri simulée : galerie de huit thèmes, commutation à chaud, sauvegarde des paramètres, effet CRT sur thème sombre et désactivation automatique sur fond clair.
+- Le rendu natif WebKitGTK et les paquets v0.4.1 restent à valider via GitHub Actions et sur les distributions cibles.

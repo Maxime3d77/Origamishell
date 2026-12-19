@@ -1,9 +1,34 @@
-export const THEMES = {
-  midnight: {label:'Midnight', background:'#101722', foreground:'#dce4ef', cursor:'#47d9bb', selectionBackground:'#2e4a5d', black:'#182131', red:'#f47783', green:'#65d6a5', yellow:'#e8bf72', blue:'#79aaff', magenta:'#c19afa', cyan:'#5cd7dd', white:'#e3ecf7', brightBlack:'#718096', brightRed:'#ff9ba5', brightGreen:'#8ef0c0', brightYellow:'#ffdb9a', brightBlue:'#a4c7ff', brightMagenta:'#d6b8ff', brightCyan:'#92f0f3', brightWhite:'#ffffff'},
-  nord: {label:'Nord',background:'#252e3d',foreground:'#e5e9f0',cursor:'#88c0d0',selectionBackground:'#43516a',black:'#3b4252',red:'#bf616a',green:'#a3be8c',yellow:'#ebcb8b',blue:'#81a1c1',magenta:'#b48ead',cyan:'#88c0d0',white:'#e5e9f0'},
-  light: {label:'Clair',background:'#f7f9fc',foreground:'#253448',cursor:'#0d9488',selectionBackground:'#c4e7e5',black:'#1a2331',red:'#b91c3c',green:'#007c51',yellow:'#956700',blue:'#2457b0',magenta:'#8558b5',cyan:'#00818b',white:'#6b7280'}
-};
-export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false}; }
+// Original palettes, shared by the shell, terminal, theme gallery and semantic colors.
+const makeTheme=(label,background,foreground,cursor,selectionBackground,ansi)=>({
+  label,background,foreground,cursor,selectionBackground,
+  ...Object.fromEntries(['black','red','green','yellow','blue','magenta','cyan','white','brightBlack','brightRed','brightGreen','brightYellow','brightBlue','brightMagenta','brightCyan','brightWhite'].map((key,i)=>[key,ansi[i]]))
+});
+export const THEMES=Object.freeze({
+  midnight:makeTheme('Midnight','#101722','#dce4ef','#47d9bb','#2e4a5d',['#182131','#f47783','#65d6a5','#e8bf72','#79aaff','#c19afa','#5cd7dd','#e3ecf7','#78879d','#ff9ba5','#8ef0c0','#ffdb9a','#a4c7ff','#d6b8ff','#92f0f3','#ffffff']),
+  neon:makeTheme('Night Circuit','#211337','#eadcfb','#ff78dd','#59356f',['#2d2046','#ff718b','#68f5b5','#ffe081','#9ca7ff','#ff79dc','#58e9f8','#f3e5ff','#b19bd4','#ff9cae','#9affcd','#ffe9ac','#c3cbff','#ffb3ed','#a0f4ff','#ffffff']),
+  phosphor:makeTheme('Phosphor 77','#0b1c12','#a6f5a1','#b5ff8b','#294d28',['#152b1b','#ff8d8d','#9bed83','#ffd780','#8ec7f2','#d3acfa','#9debe0','#d3f5c5','#6f9e75','#ffacac','#c4ffad','#ffe7ad','#aedcff','#e4caff','#b5ffeb','#efffe6']),
+  amber:makeTheme('Amber Relay','#20170e','#ffdc9b','#ffc56b','#563c1d',['#342619','#f68b82','#b9df88','#ffd288','#a1bff7','#d7a8e8','#94e3d4','#ffe9c9','#ad926d','#ffae9f','#d6f7a4','#ffe4aa','#c3d8ff','#edc8fc','#bcf4e8','#fff5dc']),
+  ocean:makeTheme('Deep Ocean','#0a1d2b','#d5edff','#64def2','#224a62',['#122e3f','#ff8099','#65e3b2','#f4ce80','#7eaeff','#c6a9ff','#71e6f4','#deefff','#829fbc','#ffa2b5','#a1f4cb','#ffe1a1','#afcbff','#e1cbff','#acf7ff','#ffffff']),
+  sakura:makeTheme('Sakura Dusk','#251d2b','#f4e4ee','#ffaed1','#583d58',['#382b3e','#ff8499','#a8e3b2','#f3d09c','#a9bfff','#e8a9e3','#9de4e4','#f8e9f5','#b19cb7','#ffabbc','#c9f3cb','#ffe4b9','#d0dcff','#ffd0f6','#c9f4f4','#ffffff']),
+  nord:makeTheme('Nord','#252e3d','#e5e9f0','#88c0d0','#43516a',['#3b4252','#f28b91','#a3be8c','#ebcb8b','#81a1c1','#b48ead','#88c0d0','#e5e9f0','#9cacc1','#ffacb0','#c3d9b1','#f5e1b4','#b0cae0','#d8b8d5','#b0dce4','#ffffff']),
+  light:makeTheme('Clair','#f7f9fc','#253448','#0d8276','#c4e7e5',['#1a2331','#b91c3c','#007c51','#956700','#2457b0','#8558b5','#007985','#5b6573','#5c6877','#a61935','#087b4b','#805800','#214fa0','#7846a6','#08747c','#202d40'])
+});
+export const THEME_INFO=Object.freeze({
+  midnight:{description:'Ardoise et menthe',ui:['#0e1420','#141d2a','#1a2535','#223145','#28364a','#e5edf7','#91a1b7','#56d9b8','#173e39','#082c25']},
+  neon:{description:'Violet profond · néons cyan et rose',ui:['#1b112c','#27183d','#32204c','#41295d','#50366d','#f2e7ff','#c0addd','#6eeaef','#353154','#102329']},
+  phosphor:{description:'Écran monochrome vert phosphore',ui:['#0b1810','#13271a','#1a3422','#25442b','#35573a','#c8f5be','#97bf91','#a9f58c','#254728','#162b15']},
+  amber:{description:'Terminal rétro ambre',ui:['#1c150f','#2b2014','#382a19','#47341e','#614728','#ffe5bb','#cdb68e','#ffc56b','#46321a','#291a0b']},
+  ocean:{description:'Bleu abyssal et turquoise',ui:['#0b1a27','#122638','#1a3246','#224259','#365772','#e0f1ff','#a2bdd4','#70def4','#1d4655','#102e3a']},
+  sakura:{description:'Rose poudré et prune',ui:['#211a29','#322539','#3d2c44','#4b3653','#62496a','#f7e9f4','#cdb5cd','#ffb1d4','#563650','#3c1831']},
+  nord:{description:'Bleu polaire et gris froid',ui:['#252e3d','#2e394c','#354257','#42516a','#48566d','#eceff4','#b3bed0','#88c0d0','#344d5c','#132b35']},
+  light:{description:'Clair et lisible en journée',ui:['#f4f7fb','#ffffff','#e9eff6','#dfe8f3','#d6e0ea','#202d40','#64758d','#087e6e','#d9f4ed','#ffffff'],light:true}
+});
+export function resolveTheme(key){return Object.hasOwn(THEMES,key)?key:'midnight';}
+export function semanticPalette(key){
+  const t=THEMES[resolveTheme(key)];
+  return {error:t.red,warning:t.yellow,success:t.green,root:t.magenta,user:t.cyan,address:t.blue,comment:t.brightBlack};
+}
+export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false,crt_effects:false}; }
 export function validateHost(host) {
   if (!host.name.trim()) return 'Le nom est obligatoire.';
   if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse SSH invalide.';

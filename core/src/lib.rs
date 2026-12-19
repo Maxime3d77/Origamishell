@@ -47,11 +47,11 @@ pub struct Workspace { pub id: String, pub name: String, pub hosts: Vec<String> 
 pub struct Config {
     pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
     pub font_size: u16, pub language: String,
-    pub smart_colors: bool, pub auto_reconnect: bool,
+    pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false }
+        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false }
     }
 }
 impl Config {

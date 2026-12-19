@@ -1,3 +1,4 @@
+import {semanticPalette} from './model.js';
 // Display-only decorations. Never insert escape sequences into terminal data.
 const rules=[
   ['error',/\b(?:not running|not enabled|permission denied|connection refused|failed|failure|fatal|error|inactive|disabled|denied|unreachable|critical|oom)\b/gi],
@@ -23,8 +24,6 @@ export function semanticRanges(text){
 export function transportLost(code,text){
   return code===255&&/broken pipe|connection reset by peer|connection timed out|connection (?:to [^\n]+ )?closed by remote host|client_loop: send disconnect|operation timed out/i.test(text);
 }
-const dark={error:'#f47783',warning:'#e8bf72',success:'#65d6a5',root:'#c19afa',user:'#56d9b8',address:'#79aaff',comment:'#8595aa'};
-const light={error:'#ae2342',warning:'#886000',success:'#087b4b',root:'#8752a8',user:'#007f70',address:'#245ca7',comment:'#627186'};
 export class SmartColor {
   constructor(term,settings){this.term=term;this.settings=settings;this.markers=[];this.timer=null;this.disposed=false;this.scroll=term.onScroll(()=>this.schedule());}
   clear(){for(const marker of this.markers)marker.dispose();this.markers=[];}
@@ -32,7 +31,7 @@ export class SmartColor {
   paint(){
     this.clear();if(this.disposed||!this.settings().smart_colors)return;
     const t=this.term,b=t.buffer.active;if(b.type!=='normal')return;
-    const palette=this.settings().theme==='light'?light:dark;
+    const palette=semanticPalette(this.settings().theme);
     const first=b.viewportY, end=Math.min(b.length,first+t.rows), cursor=b.baseY+b.cursorY;
     try{
       for(let y=first;y<end;y++){

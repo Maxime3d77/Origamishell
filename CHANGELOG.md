@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1-alpha
+
+- Cinq nouveaux thèmes originaux : Night Circuit, Phosphor 77, Amber Relay, Deep Ocean et Sakura Dusk.
+- Galerie de huit thèmes avec aperçu, changement immédiat et mémorisation.
+- Seize couleurs ANSI par thème et palette sémantique adaptée.
+- Texture CRT facultative et statique, sans scintillement.
+- Exemples visuels dans le README.
+
 ## 0.4.0-alpha
 
 - Logo GitHub dans le README.

@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.0-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.1-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -24,8 +24,29 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Ajout, modification, suppression des connexions ; dossiers, recherche, favoris, indicateurs d'environnement.
 - Onglets, écran partagé (deux onglets), fermeture et reconnexion manuelle, recherche dans le terminal.
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
-- Thèmes Midnight, Nord et clair ; police réglable ; couleurs ANSI.
+- Huit thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.1-alpha — thèmes
+
+Galerie de thèmes avec aperçu des couleurs, application immédiate sans fermer les sessions et sauvegarde des préférences.
+
+- **Night Circuit** : violet profond, néons cyan et rose.
+- **Phosphor 77** : ambiance terminal rétro-futuriste vert phosphore, alertes rouges et ambre.
+- **Amber Relay** : terminal rétro ambré.
+- **Deep Ocean** : bleu abyssal et turquoise.
+- **Sakura Dusk** : prune et rose poudré.
+- **Midnight**, **Nord**, **Clair** : les thèmes d'origine, actualisés.
+
+Texture CRT facultative sur les thèmes sombres, sans animation ni scintillement. La coloration sémantique suit chaque palette, sans écraser les couleurs ANSI déjà définies par le programme distant.
+
+| Night Circuit | Phosphor 77 |
+| :---: | :---: |
+| ![Night Circuit](docs/images/night-circuit.png) | ![Phosphor 77](docs/images/phosphor-77.png) |
+
+![Galerie de thèmes](docs/images/themes.png)
+
+*Captures d'écran de démonstration ; les sorties terminal sont simulées.*
 
 ## Nouveautés 0.4.0-alpha
 

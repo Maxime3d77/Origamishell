@@ -11,3 +11,20 @@ import {parseMonitor} from '../src/remote-ui.js';
 test('semantic coloring prioritizes failures over success',()=>{const text='not running; enabled; ERROR; root@server: 10.1.2.3';const found=semanticRanges(text).map(x=>[text.slice(x.start,x.end),x.kind]);assert.deepEqual(found,[['not running','error'],['enabled','success'],['ERROR','error'],['root@server','root'],['10.1.2.3','address']]);});
 test('reconnect only after recognized transport loss',()=>{assert.equal(transportLost(255,'client_loop: send disconnect: Broken pipe'),true);assert.equal(transportLost(255,'Permission denied'),false);assert.equal(transportLost(0,'Broken pipe'),false)});
 test('monitoring parses CPU, memory, disk, uptime and load',()=>{const output='LOAD 1.0 0.5 0.2\nUPTIME 86500\nMEM 1000 300\nDISK 1000 800\nCPU1 1 1 1 10 0 0 0 0\nCPU2 3 2 2 16 0 0 0 0\n';let m=parseMonitor(output);assert.equal(m.find(x=>x.label==='RAM').percent,70);assert.equal(m.find(x=>x.label==='CPU').percent,40);assert.equal(m.find(x=>x.label==='Disque /').percent,80);});
+
+import {THEME_INFO,resolveTheme,semanticPalette} from '../src/model.js';
+function luminance(hex){const values=hex.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return values[0]*.2126+values[1]*.7152+values[2]*.0722;}
+function contrast(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+test('all themes have 16 ANSI colors and readable semantic diagnostics',()=>{
+ for(const [key,t] of Object.entries(THEMES)){
+   assert.equal(THEME_INFO[key].ui.length,10);
+   for(const color of Object.values(t).slice(1))assert.match(color,/^#[0-9a-f]{6}$/i);
+   assert.equal(Object.keys(t).length,21);
+   for(const [kind,color] of Object.entries(semanticPalette(key)))assert.ok(contrast(color,t.background)>=4.5,key+': '+kind);
+   assert.ok(contrast(t.foreground,t.background)>=4.5,key+': terminal');
+   assert.ok(contrast(THEME_INFO[key].ui[7],THEME_INFO[key].ui[9])>=4.5,key+': primary button');
+ }
+ assert.equal(resolveTheme('missing'),'midnight');
+ assert.equal(resolveTheme('__proto__'),'midnight');
+ assert.equal(defaultConfig().crt_effects,false);
+});
