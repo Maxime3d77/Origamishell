@@ -1,0 +1,117 @@
+# OrigamiShell v0.2.0-alpha
+
+**Your infrastructure. Your freedom.**
+
+Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
+Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
+
+Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell).
+
+> Version alpha : archive du code source. Le moteur Rust et l'interface web ont été testés ; la compilation du binaire desktop et un test SSH de bout en bout sur les distributions cibles sont à réaliser avant utilisation en production.
+
+## Fonctions disponibles dans cette version
+
+- Terminal interactif xterm.js connecté à un véritable PTY Linux, local ou OpenSSH.
+- Authentification via mot de passe demandé par OpenSSH, clé existante et ssh-agent. Vérification interactive des empreintes des serveurs.
+- SFTP en console interactive (`ls`, `cd`, `get`, `put`, `lcd`).
+- Ajout, modification, suppression des connexions ; dossiers, recherche, favoris, indicateurs d'environnement.
+- Onglets, écran partagé (deux onglets), fermeture et reconnexion manuelle, recherche dans le terminal.
+- Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
+- Thèmes Midnight, Nord et clair ; police réglable ; couleurs ANSI.
+- Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.2.0-alpha
+
+- Coffre-fort local : mots de passe, clés SSH privées (stockage uniquement) et notes.
+- Mot de passe maître (12 caractères minimum), Argon2id (64 MiB, 3 itérations, 1 voie), XChaCha20-Poly1305, sel et nonce aléatoires.
+- Verrouillage manuel et automatique après cinq minutes sans utilisation.
+- Révélation volontaire et temporaire ; insertion manuelle du mot de passe dans une session SSH en cours, sans retour à la ligne.
+- Enregistrement atomique dans `vault.json` (permissions 0600), détection des modifications du fichier et d'une authentification invalide.
+
+Dans l'application, ouvrez le bouton **Coffre-fort**, créez votre phrase secrète et ajoutez vos entrées. Conservez une copie sécurisée de la phrase secrète : elle ne peut pas être récupérée. Le fichier chiffré peut être sauvegardé lorsque le coffre est verrouillé et OrigamiShell fermé. Ne faites pas de synchronisation concurrente du fichier actif et ne lancez pas plusieurs instances modifiant le coffre simultanément.
+
+**Attention :** l'insertion d'un mot de passe ne reconnaît pas automatiquement les invites. Vérifiez le serveur et son invite avant de l'utiliser, pour éviter d'afficher le secret dans le terminal. Cette fonction ne valide pas la commande. L'utilisation directe des clés privées chiffrées par OpenSSH est prévue ultérieurement. Les secrets révélés ou saisis peuvent transiter brièvement dans la mémoire de l'interface ; le coffre n'a pas encore fait l'objet d'un audit de sécurité. Utilisez des secrets de test jusqu'à validation complète.
+
+## Compiler sur Debian 12/13, Ubuntu 22.04/24.04 ou Mint compatible
+
+Installer d'abord les dépendances système (nécessite root une fois seulement) :
+
+```bash
+sudo apt update
+sudo apt install -y build-essential curl pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf openssh-client
+```
+
+Installer Node.js 22 LTS ou 24 LTS depuis une source de confiance ; installer Rust stable avec les instructions officielles de [rustup.rs](https://rustup.rs/). Vérifier que `node`, `npm`, `cargo` sont accessibles et relancer son shell après installation.
+
+```bash
+cd origamishell
+./scripts/build.sh binary
+./scripts/install-user.sh
+~/.local/bin/origamishell
+```
+
+Le script installe un binaire compilé pour la distribution locale dans `~/.local/bin` et crée une entrée de menu. Aucune élévation de privilèges pour l'installation utilisateur.
+
+Pour produire les autres formats :
+
+```bash
+./scripts/build.sh appimage
+./scripts/build.sh deb
+./scripts/build.sh rpm
+```
+
+Les paquets sont dans `src-tauri/target/release/bundle/`. L'AppImage doit être compilée sur une distribution suffisamment ancienne pour les cibles visées ; elle dépend aussi de certains composants du système (FUSE si nécessaire, OpenSSH). Installer une AppImage locale sans root :
+
+```bash
+./scripts/install-user.sh /chemin/vers/OrigamiShell.AppImage
+```
+
+### Arch / Manjaro
+
+```bash
+sudo pacman -S --needed base-devel pkgconf webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssh patchelf nodejs npm
+```
+
+Installer Rust stable avec rustup, puis lancer les scripts ci-dessus en mode `binary` ou `appimage`. Les noms de certains paquets peuvent varier selon les dépôts actifs.
+
+### Fedora
+
+```bash
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel librsvg2-devel openssh-clients patchelf nodejs npm
+```
+
+Installer Rust stable, puis `./scripts/build.sh binary`. Les paquets exacts doivent être vérifiés selon la version Fedora.
+
+## Développement
+
+```bash
+npm ci
+npm run tauri dev
+npm test
+cargo test --locked --manifest-path core/Cargo.toml
+```
+
+`npm run dev` seul ouvre uniquement l'interface d'aperçu ; aucune connexion réelle ne peut être lancée dans un navigateur. Utiliser Tauri pour communiquer avec le moteur Rust.
+
+## Sécurité / limites de l'alpha
+
+- Le coffre-fort chiffré local est disponible. L'intégration des clés privées à OpenSSH, la synchronisation Nextcloud, les mises à jour signées et l'éditeur graphique SFTP sont **prévus mais pas implémentés** dans cette version.
+- OpenSSH utilise les réglages utilisateur et son fichier known_hosts. La vérification des empreintes est imposée en mode interactif ; vérifier l'empreinte auprès de l'administrateur avant d'accepter un serveur.
+- Les données reçues sont affichées par xterm.js et ne sont jamais interprétées comme du HTML.
+- Aucun historique de saisie n'est enregistré par OrigamiShell ; le shell distant peut enregistrer son propre historique.
+- Le stockage de la liste des serveurs est local et non chiffré. Ne jamais renseigner de mot de passe dans le nom ou les autres métadonnées.
+- Les couleurs sont celles des codes ANSI ; les surlignages sémantiques automatiques restent à développer.
+- L'état « processus actif » ne garantit pas que l'authentification SSH est terminée.
+- La reconnexion manuelle ouvre une nouvelle session. Ni les commandes ni leur résultat ne sont rejoués.
+
+## Roadmap
+
+0.2 : coffre-fort chiffré local (livré). Puis intégration des clés et synchronisation Nextcloud.  
+0.3 : SFTP graphique, édition distante sécurisée.
+0.4 : reconnexion automatique optionnelle, coloration intelligente, supervision rapide.
+0.5 : exécution multiserveur avec confirmation, aperçu des cibles et résultat indépendant.
+0.9 : empaquetage et mises à jour GitHub signées, tests multi-distributions, version anglaise.
+
+## Licence
+
+GPL-3.0-or-later. Voir LICENSE. Les bibliothèques conservent leurs licences respectives.
