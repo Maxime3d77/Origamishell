@@ -1,0 +1,239 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap, fs::{self, OpenOptions}, io::{Read, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt}, path::Path,
+    sync::{Arc, Mutex}, thread,
+};
+
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String { e.to_string() }
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Host {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub username: String,
+    pub port: u16,
+    #[serde(default)] pub group: String,
+    #[serde(default)] pub identity: String,
+    #[serde(default)] pub environment: String,
+    #[serde(default)] pub favorite: bool,
+}
+impl Host {
+    pub fn validate(&self) -> Result<()> {
+        if self.id.is_empty() || self.id.len() > 100 || self.name.trim().is_empty() || self.name.len() > 200 { return Err("Nom ou identifiant invalide".into()); }
+        if self.address.is_empty() || self.address.len() > 253 || self.address.starts_with('-') ||
+            !self.address.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_:".contains(&c)) {
+            return Err("Hôte invalide (DNS, IPv4 ou IPv6 attendu)".into());
+        }
+        if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') ||
+            !self.username.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)) {
+            return Err("Utilisateur SSH invalide".into());
+        }
+        if self.port == 0 { return Err("Port invalide".into()); }
+        if self.identity.chars().any(|c| c.is_control()) { return Err("Chemin de clé invalide".into()); }
+        if self.group.len() > 200 || self.environment.len() > 40 { return Err("Groupe ou environnement trop long".into()); }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Workspace { pub id: String, pub name: String, pub hosts: Vec<String> }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
+    pub font_size: u16, pub language: String,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into() }
+    }
+}
+impl Config {
+    pub fn validate(&self) -> Result<()> {
+        if self.hosts.len() > 10000 || self.workspaces.len() > 1000 { return Err("Configuration trop volumineuse".into()); }
+        if !(10..=24).contains(&self.font_size) { return Err("Taille de police invalide".into()); }
+        let mut ids = std::collections::HashSet::new();
+        for host in &self.hosts { host.validate()?; if !ids.insert(&host.id) { return Err("Identifiant en double".into()); } }
+        for ws in &self.workspaces {
+            if ws.id.is_empty() || ws.name.trim().is_empty() || ws.hosts.len() > 1000 || ws.name.len() > 200 { return Err("Workspace invalide".into()); }
+        }
+        Ok(())
+    }
+}
+pub fn load_config(path: &Path) -> Result<Config> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            if bytes.len() > 8 * 1024 * 1024 { return Err("Configuration trop volumineuse".into()); }
+            let config: Config = serde_json::from_slice(&bytes).map_err(err)?;
+            config.validate()?; Ok(config)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(err(e)),
+    }
+}
+pub fn save_config(path: &Path, config: &Config) -> Result<()> {
+    config.validate()?;
+    let dir = path.parent().ok_or("Chemin invalide")?;
+    fs::create_dir_all(dir).map_err(err)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(err)?;
+    let temp = dir.join(format!(".config-{}-{}.tmp", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_nanos()));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp).map_err(err)?;
+        file.write_all(&serde_json::to_vec_pretty(config).map_err(err)?).map_err(err)?;
+        file.sync_all().map_err(err)?;
+        fs::rename(&temp, path).map_err(err)?;
+        fs::File::open(dir).and_then(|d| d.sync_all()).map_err(err)?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_file(temp); }
+    result
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode { Ssh, Sftp, Local }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16 }
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum TerminalEvent { Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
+fn dimensions(rows: u16, cols: u16) -> PtySize {
+    PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(2, 1000), pixel_width: 0, pixel_height: 0 }
+}
+fn command(req: &SessionRequest) -> Result<CommandBuilder> {
+    let mut cmd = match req.mode {
+        Mode::Local => CommandBuilder::new_default_prog(),
+        Mode::Ssh | Mode::Sftp => {
+            let host = req.host.as_ref().ok_or("Connexion manquante")?;
+            host.validate()?;
+            let ssh = matches!(req.mode, Mode::Ssh);
+            let mut c = CommandBuilder::new(if ssh { "/usr/bin/ssh" } else { "/usr/bin/sftp" });
+            if ssh { c.arg("-tt"); }
+            c.arg(if ssh { "-p" } else { "-P" }); c.arg(host.port.to_string());
+            for opt in ["StrictHostKeyChecking=ask", "ServerAliveInterval=20", "ServerAliveCountMax=3", "ForwardAgent=no", "ForwardX11=no"] {
+                c.arg("-o"); c.arg(opt);
+            }
+            if !host.identity.is_empty() { c.arg("-i"); c.arg(&host.identity); }
+            c.arg("--");
+            if ssh { c.arg(format!("{}@{}", host.username, host.address)); }
+            else {
+                let address = if host.address.contains(':') { format!("[{}]", host.address) } else { host.address.clone() };
+                c.arg(format!("{}@{}", host.username, address));
+            }
+            c
+        }
+    };
+    cmd.env("TERM", "xterm-256color");
+    if let Some(home) = std::env::var_os("HOME") { cmd.cwd(home); }
+    Ok(cmd)
+}
+struct Session {
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+}
+#[derive(Clone, Default)]
+pub struct Sessions { inner: Arc<Mutex<HashMap<String, Arc<Session>>>> }
+impl Sessions {
+    pub fn open(&self, req: SessionRequest, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
+        if req.id.is_empty() || req.id.len() > 100 { return Err("Session invalide".into()); }
+        let mut sessions = self.inner.lock().map_err(err)?;
+        if sessions.contains_key(&req.id) { return Err("Session déjà ouverte".into()); }
+        let cmd = command(&req)?;
+        let pair = native_pty_system().openpty(dimensions(req.rows, req.cols)).map_err(err)?;
+        let mut reader = pair.master.try_clone_reader().map_err(err)?;
+        let writer = pair.master.take_writer().map_err(err)?;
+        let mut child = pair.slave.spawn_command(cmd).map_err(err)?;
+        let killer = child.clone_killer();
+        drop(pair.slave);
+        sessions.insert(req.id.clone(), Arc::new(Session {
+            master: Mutex::new(pair.master), writer: Mutex::new(writer), killer: Mutex::new(killer),
+        }));
+        let weak = Arc::downgrade(&self.inner);
+        let id = req.id;
+        thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => sink(TerminalEvent::Data { base64: STANDARD.encode(&buf[..n]) }),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.raw_os_error() == Some(5) => break, // Linux PTY EIO on exit
+                    Err(e) => { sink(TerminalEvent::Error { message: err(e) }); break; }
+                }
+            }
+            let code = child.wait().ok().map(|s| s.exit_code());
+            if let Some(inner) = weak.upgrade() { if let Ok(mut map) = inner.lock() { map.remove(&id); } }
+            sink(TerminalEvent::Exit { code });
+        });
+        Ok(())
+    }
+    fn get(&self, id: &str) -> Result<Arc<Session>> {
+        self.inner.lock().map_err(err)?.get(id).cloned().ok_or_else(|| "Session fermée".into())
+    }
+    pub fn write(&self, id: &str, data: &str) -> Result<()> {
+        if data.len() > 1024 * 1024 { return Err("Entrée trop volumineuse".into()); }
+        let s = self.get(id)?;
+        let mut writer = s.writer.lock().map_err(err)?;
+        writer.write_all(data.as_bytes()).map_err(err)?;
+        writer.flush().map_err(err)
+    }
+    pub fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<()> {
+        let s = self.get(id)?;
+        let result = s.master.lock().map_err(err)?.resize(dimensions(rows, cols)).map_err(err);
+        result
+    }
+    pub fn close(&self, id: &str) -> Result<()> {
+        let session = self.inner.lock().map_err(err)?.remove(id);
+        if let Some(session) = session { let _ = session.killer.lock().map_err(err)?.kill(); }
+        Ok(())
+    }
+    pub fn close_all(&self) {
+        let ids = self.inner.lock().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        for id in ids { let _ = self.close(&id); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn host() -> Host {
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false }
+    }
+    #[test] fn validate_host() {
+        let mut h = host(); assert!(h.validate().is_ok());
+        h.address = "-oProxyCommand=bad".into(); assert!(h.validate().is_err());
+        h.address = "::1".into(); assert!(h.validate().is_ok());
+        h.username = "bad@user".into(); assert!(h.validate().is_err());
+    }
+    #[test] fn config_roundtrip_permissions() {
+        let path = std::env::temp_dir().join(format!("origamishell-test-{}", std::process::id())).join("config.json");
+        let mut config = Config::default(); config.hosts.push(host());
+        save_config(&path, &config).unwrap();
+        assert_eq!(load_config(&path).unwrap().hosts, config.hosts);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+    #[test] fn terminal_local() {
+        let sessions = Sessions::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80 }, move |e| { let _ = tx.send(e); }).unwrap();
+        sessions.write("pty-test", "printf 'ORIGAMI_%s\\n' PTY_OK\nexit\n").unwrap();
+        let mut output = Vec::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap() {
+                TerminalEvent::Data { base64 } => output.extend(STANDARD.decode(base64).unwrap()),
+                TerminalEvent::Exit { code } => { assert_eq!(code, Some(0)); break; },
+                TerminalEvent::Error { message } => panic!("{message}"),
+            }
+        }
+        assert!(String::from_utf8_lossy(&output).contains("ORIGAMI_PTY_OK"));
+    }
+}
+
+pub mod vault;

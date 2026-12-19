@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OrigamiShell",
+  "version": "0.2.0",
+  "identifier": "fr.origamishell.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OrigamiShell",
+        "width": 1350,
+        "height": 840,
+        "minWidth": 820,
+        "minHeight": 520,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; object-src 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "appimage",
+      "rpm"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "Gestionnaire SSH open source",
+    "longDescription": "OrigamiShell \u2014 gestion SSH et terminaux Linux",
+    "linux": {
+      "deb": {
+        "depends": [
+          "openssh-client"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "openssh-clients"
+        ]
+      }
+    }
+  }
+}

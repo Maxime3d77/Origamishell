@@ -115,3 +115,22 @@ cargo test --locked --manifest-path core/Cargo.toml
 ## Licence
 
 GPL-3.0-or-later. Voir LICENSE. Les bibliothèques conservent leurs licences respectives.
+
+## Télécharger un paquet déjà compilé
+
+L'onglet [Actions](https://github.com/Maxime3d77/Origamishell/actions) génère les paquets Linux x86_64 DEB et AppImage à chaque commit sur `main`. Ouvrez le dernier build réussi, puis téléchargez l'artefact correspondant. GitHub distribue les artefacts sous forme de ZIP : extrayez le paquet avant installation.
+
+Debian / Ubuntu / Mint :
+
+```bash
+sudo apt install ./OrigamiShell*.deb
+```
+
+AppImage (sans root si les dépendances d'exécution sont déjà présentes) :
+
+```bash
+chmod +x OrigamiShell*.AppImage
+./OrigamiShell*.AppImage
+```
+
+Ces fichiers sont des préversions alpha : testez-les d'abord sur une machine de recette. Les paquets ne sont pas encore des mises à jour signées.
