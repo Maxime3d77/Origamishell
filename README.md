@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.1-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.2-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -24,8 +24,20 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Ajout, modification, suppression des connexions ; dossiers, recherche, favoris, indicateurs d'environnement.
 - Onglets, écran partagé (deux onglets), fermeture et reconnexion manuelle, recherche dans le terminal.
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
-- Huit thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
+- Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.2-alpha — Graphite Melon et profils
+
+- **Graphite Melon** : thème anthracite mat, jaune melon chaud et contraste adapté aux couleurs du terminal.
+- **Thème par connexion** : choisissez une palette dans la fiche d'un serveur. Les terminaux de ce profil utilisent cette palette, y compris en écran partagé, sans changer l'apparence générale de l'application.
+- Sans thème spécifique, le terminal suit les préférences globales. Changer la palette d'une connexion affecte ses terminaux ouverts sans reconnecter. L'effet CRT respecte le thème de chaque terminal.
+
+| Graphite Melon | Deux thèmes simultanés |
+| :---: | :---: |
+| ![Graphite Melon](docs/images/graphite-melon.png) | ![Deux terminaux, deux palettes](docs/images/session-themes.png) |
+
+*Captures d'écran de démonstration ; les sorties terminal sont simulées.*
 
 ## Nouveautés 0.4.1-alpha — thèmes
 

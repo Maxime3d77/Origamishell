@@ -4,6 +4,7 @@ const makeTheme=(label,background,foreground,cursor,selectionBackground,ansi)=>(
   ...Object.fromEntries(['black','red','green','yellow','blue','magenta','cyan','white','brightBlack','brightRed','brightGreen','brightYellow','brightBlue','brightMagenta','brightCyan','brightWhite'].map((key,i)=>[key,ansi[i]]))
 });
 export const THEMES=Object.freeze({
+  graphite:makeTheme('Graphite Melon','#191c20','#ece9df','#ffca78','#4c4230',['#2c3036','#ff8591','#83d9a8','#ffca78','#88bbf3','#c9a8f3','#77d8dc','#f0ece4','#9b9eaa','#ffabb3','#a7f0c2','#ffe0ac','#b2d4ff','#e1caff','#b0eff1','#ffffff']),
   midnight:makeTheme('Midnight','#101722','#dce4ef','#47d9bb','#2e4a5d',['#182131','#f47783','#65d6a5','#e8bf72','#79aaff','#c19afa','#5cd7dd','#e3ecf7','#78879d','#ff9ba5','#8ef0c0','#ffdb9a','#a4c7ff','#d6b8ff','#92f0f3','#ffffff']),
   neon:makeTheme('Night Circuit','#211337','#eadcfb','#ff78dd','#59356f',['#2d2046','#ff718b','#68f5b5','#ffe081','#9ca7ff','#ff79dc','#58e9f8','#f3e5ff','#b19bd4','#ff9cae','#9affcd','#ffe9ac','#c3cbff','#ffb3ed','#a0f4ff','#ffffff']),
   phosphor:makeTheme('Phosphor 77','#0b1c12','#a6f5a1','#b5ff8b','#294d28',['#152b1b','#ff8d8d','#9bed83','#ffd780','#8ec7f2','#d3acfa','#9debe0','#d3f5c5','#6f9e75','#ffacac','#c4ffad','#ffe7ad','#aedcff','#e4caff','#b5ffeb','#efffe6']),
@@ -14,6 +15,7 @@ export const THEMES=Object.freeze({
   light:makeTheme('Clair','#f7f9fc','#253448','#0d8276','#c4e7e5',['#1a2331','#b91c3c','#007c51','#956700','#2457b0','#8558b5','#007985','#5b6573','#5c6877','#a61935','#087b4b','#805800','#214fa0','#7846a6','#08747c','#202d40'])
 });
 export const THEME_INFO=Object.freeze({
+  graphite:{description:'Anthracite mat · jaune melon',ui:['#191c20','#23262b','#2d3036','#373b41','#43474f','#f3eee3','#b2b1ad','#ffca78','#443a2b','#271c0c']},
   midnight:{description:'Ardoise et menthe',ui:['#0e1420','#141d2a','#1a2535','#223145','#28364a','#e5edf7','#91a1b7','#56d9b8','#173e39','#082c25']},
   neon:{description:'Violet profond · néons cyan et rose',ui:['#1b112c','#27183d','#32204c','#41295d','#50366d','#f2e7ff','#c0addd','#6eeaef','#353154','#102329']},
   phosphor:{description:'Écran monochrome vert phosphore',ui:['#0b1810','#13271a','#1a3422','#25442b','#35573a','#c8f5be','#97bf91','#a9f58c','#254728','#162b15']},
@@ -24,6 +26,7 @@ export const THEME_INFO=Object.freeze({
   light:{description:'Clair et lisible en journée',ui:['#f4f7fb','#ffffff','#e9eff6','#dfe8f3','#d6e0ea','#202d40','#64758d','#087e6e','#d9f4ed','#ffffff'],light:true}
 });
 export function resolveTheme(key){return Object.hasOwn(THEMES,key)?key:'midnight';}
+export function sessionTheme(globalTheme,hostTheme){return typeof hostTheme==='string'&&Object.hasOwn(THEMES,hostTheme)?hostTheme:resolveTheme(globalTheme);}
 export function semanticPalette(key){
   const t=THEMES[resolveTheme(key)];
   return {error:t.red,warning:t.yellow,success:t.green,root:t.magenta,user:t.cyan,address:t.blue,comment:t.brightBlack};

@@ -21,6 +21,7 @@ pub struct Host {
     #[serde(default)] pub identity: String,
     #[serde(default)] pub environment: String,
     #[serde(default)] pub favorite: bool,
+    #[serde(default)] pub terminal_theme: String,
 }
 impl Host {
     pub fn validate(&self) -> Result<()> {
@@ -35,6 +36,8 @@ impl Host {
         }
         if self.port == 0 { return Err("Port invalide".into()); }
         if self.identity.chars().any(|c| c.is_control()) { return Err("Chemin de clé invalide".into()); }
+        // Cosmetic only; unknown identifiers fall back to the global theme.
+        if self.terminal_theme.len()>64 || !self.terminal_theme.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c)) { return Err("Thème du terminal invalide".into()); }
         if self.group.len() > 200 || self.environment.len() > 40 { return Err("Groupe ou environnement trop long".into()); }
         Ok(())
     }
@@ -218,7 +221,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into() }
     }
     #[test] fn validate_host() {
         let mut h = host(); assert!(h.validate().is_ok());
@@ -228,7 +231,7 @@ mod tests {
     }
     #[test] fn config_roundtrip_permissions() {
         let path = std::env::temp_dir().join(format!("origamishell-test-{}", std::process::id())).join("config.json");
-        let mut config = Config::default(); config.hosts.push(host());
+        let mut config = Config::default(); let mut profile=host(); profile.terminal_theme="graphite".into(); config.hosts.push(profile);
         save_config(&path, &config).unwrap();
         assert_eq!(load_config(&path).unwrap().hosts, config.hosts);
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);

@@ -28,3 +28,12 @@ test('all themes have 16 ANSI colors and readable semantic diagnostics',()=>{
  assert.equal(resolveTheme('__proto__'),'midnight');
  assert.equal(defaultConfig().crt_effects,false);
 });
+
+import {sessionTheme} from '../src/model.js';
+test('profile theme overrides the global palette, unset and unknown inherit safely',()=>{
+  assert.equal(sessionTheme('graphite','neon'),'neon');
+  assert.equal(sessionTheme('graphite',''),'graphite');
+  assert.equal(sessionTheme('graphite','old-theme'),'graphite');
+  assert.equal(sessionTheme('unknown','__proto__'),'midnight');
+  assert.equal(sessionTheme('light',undefined),'light');
+});

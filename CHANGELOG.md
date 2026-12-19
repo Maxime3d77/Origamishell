@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2-alpha
+
+- Nouveau thème Graphite Melon (anthracite et jaune melon).
+- Palette spécifique à une connexion : persistance, changement à chaud et écran partagé multithème.
+- Effet CRT et coloration sémantique adaptés à la palette de chaque terminal.
+
 ## 0.4.1-alpha
 
 - Cinq nouveaux thèmes originaux : Night Circuit, Phosphor 77, Amber Relay, Deep Ocean et Sakura Dusk.
