@@ -47,10 +47,11 @@ pub struct Workspace { pub id: String, pub name: String, pub hosts: Vec<String> 
 pub struct Config {
     pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
     pub font_size: u16, pub language: String,
+    pub smart_colors: bool, pub auto_reconnect: bool,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into() }
+        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false }
     }
 }
 impl Config {
@@ -105,7 +106,7 @@ pub enum TerminalEvent { Data { base64: String }, Exit { code: Option<u32> }, Er
 fn dimensions(rows: u16, cols: u16) -> PtySize {
     PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(2, 1000), pixel_width: 0, pixel_height: 0 }
 }
-fn command(req: &SessionRequest) -> Result<CommandBuilder> {
+fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>) -> Result<CommandBuilder> {
     let mut cmd = match req.mode {
         Mode::Local => CommandBuilder::new_default_prog(),
         Mode::Ssh | Mode::Sftp => {
@@ -113,7 +114,14 @@ fn command(req: &SessionRequest) -> Result<CommandBuilder> {
             host.validate()?;
             let ssh = matches!(req.mode, Mode::Ssh);
             let mut c = CommandBuilder::new(if ssh { "/usr/bin/ssh" } else { "/usr/bin/sftp" });
-            if ssh { c.arg("-tt"); }
+            if ssh {
+                c.arg("-tt");
+                if let Some(remote) = remote {
+                    c.arg("-o"); c.arg("ControlMaster=yes");
+                    c.arg("-o"); c.arg("ControlPersist=no");
+                    c.arg("-S"); c.arg(remote.socket());
+                }
+            }
             c.arg(if ssh { "-p" } else { "-P" }); c.arg(host.port.to_string());
             for opt in ["StrictHostKeyChecking=ask", "ServerAliveInterval=20", "ServerAliveCountMax=3", "ForwardAgent=no", "ForwardX11=no"] {
                 c.arg("-o"); c.arg(opt);
@@ -136,6 +144,7 @@ struct Session {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    remote: Option<Arc<remote::RemoteControl>>,
 }
 #[derive(Clone, Default)]
 pub struct Sessions { inner: Arc<Mutex<HashMap<String, Arc<Session>>>> }
@@ -144,7 +153,10 @@ impl Sessions {
         if req.id.is_empty() || req.id.len() > 100 { return Err("Session invalide".into()); }
         let mut sessions = self.inner.lock().map_err(err)?;
         if sessions.contains_key(&req.id) { return Err("Session déjà ouverte".into()); }
-        let cmd = command(&req)?;
+        let remote = if matches!(req.mode, Mode::Ssh) {
+            Some(Arc::new(remote::RemoteControl::new(req.host.clone().ok_or("Connexion manquante")?)?))
+        } else { None };
+        let cmd = command(&req, remote.as_deref())?;
         let pair = native_pty_system().openpty(dimensions(req.rows, req.cols)).map_err(err)?;
         let mut reader = pair.master.try_clone_reader().map_err(err)?;
         let writer = pair.master.take_writer().map_err(err)?;
@@ -152,7 +164,7 @@ impl Sessions {
         let killer = child.clone_killer();
         drop(pair.slave);
         sessions.insert(req.id.clone(), Arc::new(Session {
-            master: Mutex::new(pair.master), writer: Mutex::new(writer), killer: Mutex::new(killer),
+            master: Mutex::new(pair.master), writer: Mutex::new(writer), killer: Mutex::new(killer), remote,
         }));
         let weak = Arc::downgrade(&self.inner);
         let id = req.id;
@@ -175,6 +187,9 @@ impl Sessions {
     }
     fn get(&self, id: &str) -> Result<Arc<Session>> {
         self.inner.lock().map_err(err)?.get(id).cloned().ok_or_else(|| "Session fermée".into())
+    }
+    pub fn remote(&self, id: &str) -> Result<Arc<remote::RemoteControl>> {
+        self.get(id)?.remote.clone().ok_or_else(|| "Ouvrez une session SSH et authentifiez-vous d'abord".into())
     }
     pub fn write(&self, id: &str, data: &str) -> Result<()> {
         if data.len() > 1024 * 1024 { return Err("Entrée trop volumineuse".into()); }
@@ -237,3 +252,5 @@ mod tests {
 }
 
 pub mod vault;
+
+pub mod remote;

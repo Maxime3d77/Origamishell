@@ -3,7 +3,7 @@ export const THEMES = {
   nord: {label:'Nord',background:'#252e3d',foreground:'#e5e9f0',cursor:'#88c0d0',selectionBackground:'#43516a',black:'#3b4252',red:'#bf616a',green:'#a3be8c',yellow:'#ebcb8b',blue:'#81a1c1',magenta:'#b48ead',cyan:'#88c0d0',white:'#e5e9f0'},
   light: {label:'Clair',background:'#f7f9fc',foreground:'#253448',cursor:'#0d9488',selectionBackground:'#c4e7e5',black:'#1a2331',red:'#b91c3c',green:'#007c51',yellow:'#956700',blue:'#2457b0',magenta:'#8558b5',cyan:'#00818b',white:'#6b7280'}
 };
-export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr'}; }
+export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false}; }
 export function validateHost(host) {
   if (!host.name.trim()) return 'Le nom est obligatoire.';
   if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse SSH invalide.';

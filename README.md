@@ -1,4 +1,4 @@
-# OrigamiShell v0.2.0-alpha
+# OrigamiShell v0.3.0-alpha
 
 **Your infrastructure. Your freedom.**
 
@@ -13,12 +13,24 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell).
 
 - Terminal interactif xterm.js connecté à un véritable PTY Linux, local ou OpenSSH.
 - Authentification via mot de passe demandé par OpenSSH, clé existante et ssh-agent. Vérification interactive des empreintes des serveurs.
-- SFTP en console interactive (`ls`, `cd`, `get`, `put`, `lcd`).
+- SFTP graphique et console interactive (`ls`, `cd`, `get`, `put`, `lcd`).
 - Ajout, modification, suppression des connexions ; dossiers, recherche, favoris, indicateurs d'environnement.
 - Onglets, écran partagé (deux onglets), fermeture et reconnexion manuelle, recherche dans le terminal.
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Thèmes Midnight, Nord et clair ; police réglable ; couleurs ANSI.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.3.0-alpha
+
+- Nouveau logo origami / terminal, icônes applicatives Linux en 32, 128, 256 et 512 pixels, source SVG.
+- **Explorateur SFTP graphique** : navigation, filtres, transferts locaux / distants avec dialogue natif, création de dossiers. La console SFTP reste disponible dans la barre du terminal.
+- **Éditeur distant** UTF-8 : jusqu'à 1 Mio, sauvegarde préalable dans un fichier `.origami-backup-…`, contrôle SHA-256 des modifications concurrentes, renommage POSIX atomique avec conservation des permissions et des UID/GID lorsque le serveur le permet. Les ACL/xattrs et l'identité inode ne sont pas préservés ; ne pas éditer les fichiers qui exigent ces métadonnées.
+- **Coloration sémantique** : succès, erreurs, avertissements, utilisateurs, IP et commentaires. Décorations visuelles uniquement des cellules sans couleur ANSI explicite ; désactivable dans les préférences. N'affecte ni les données reçues ni les applications plein écran.
+- **Reconnexion automatique**, option désactivée par défaut : jusqu'à trois tentatives avec délais progressifs, uniquement après un message de rupture de transport reconnu et code 255. Aucune commande n'est rejouée.
+- **Exécution multiserveur** : sélection des sessions ouvertes, confirmation nominative, résultats et codes de sortie indépendants (jusqu'à quatre en parallèle, délai local 30 s). Une commande distante peut continuer après expiration du délai.
+- **Supervision** : CPU (échantillonnage sur une seconde), RAM disponible, disque racine, charge à 1/5/15 minutes et uptime Linux.
+
+L'explorateur, l'éditeur et les outils distants nécessitent une session SSH ouverte et authentifiée. Ils réutilisent un socket ControlMaster OpenSSH dans un répertoire privé temporaire. Si ce canal n'est pas disponible, ils échouent sans ouvrir une autre connexion. Les transferts ne remplacent jamais un fichier existant ; après une rupture, vérifiez l'éventuel fichier partiel. Les noms non UTF-8 ou contenant des caractères de contrôle ne sont pas manipulés. L'édition de liens symboliques et fichiers setuid/setgid est refusée.
 
 ## Nouveautés 0.2.0-alpha
 
@@ -95,22 +107,21 @@ cargo test --locked --manifest-path core/Cargo.toml
 
 ## Sécurité / limites de l'alpha
 
-- Le coffre-fort chiffré local est disponible. L'intégration des clés privées à OpenSSH, la synchronisation Nextcloud, les mises à jour signées et l'éditeur graphique SFTP sont **prévus mais pas implémentés** dans cette version.
+- Le coffre-fort chiffré local est disponible. L'intégration des clés privées à OpenSSH, la synchronisation Nextcloud et les mises à jour signées sont **prévues mais pas implémentées** dans cette version.
 - OpenSSH utilise les réglages utilisateur et son fichier known_hosts. La vérification des empreintes est imposée en mode interactif ; vérifier l'empreinte auprès de l'administrateur avant d'accepter un serveur.
 - Les données reçues sont affichées par xterm.js et ne sont jamais interprétées comme du HTML.
 - Aucun historique de saisie n'est enregistré par OrigamiShell ; le shell distant peut enregistrer son propre historique.
 - Le stockage de la liste des serveurs est local et non chiffré. Ne jamais renseigner de mot de passe dans le nom ou les autres métadonnées.
-- Les couleurs sont celles des codes ANSI ; les surlignages sémantiques automatiques restent à développer.
+- Les couleurs ANSI explicites sont conservées ; les surlignages sémantiques sont une option visuelle locale.
 - L'état « processus actif » ne garantit pas que l'authentification SSH est terminée.
-- La reconnexion manuelle ouvre une nouvelle session. Ni les commandes ni leur résultat ne sont rejoués.
+- La reconnexion manuelle ou automatique ouvre une nouvelle session. Ni les commandes ni leur résultat ne sont rejoués.
 
 ## Roadmap
 
-0.2 : coffre-fort chiffré local (livré). Puis intégration des clés et synchronisation Nextcloud.  
-0.3 : SFTP graphique, édition distante sécurisée.
-0.4 : reconnexion automatique optionnelle, coloration intelligente, supervision rapide.
-0.5 : exécution multiserveur avec confirmation, aperçu des cibles et résultat indépendant.
-0.9 : empaquetage et mises à jour GitHub signées, tests multi-distributions, version anglaise.
+- 0.3 : SFTP graphique, édition distante, supervision, multiserveur, couleur intelligente (livré dans cette version).
+- 0.4 : synchronisation Nextcloud/WebDAV chiffrée, gestion des conflits et import/export.
+- 0.5 : intégration directe des clés privées du coffre, bastions et tunnels, commandes enregistrées.
+- 0.9 : mises à jour GitHub signées sans root, tests multi-distributions, version anglaise.
 
 ## Licence
 

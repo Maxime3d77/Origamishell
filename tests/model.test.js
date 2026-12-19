@@ -6,3 +6,8 @@ test('host validation',()=>{assert.equal(validateHost(host),'');assert.ok(valida
 test('groups and search',()=>{assert.equal(groupedHosts([host],'cardano',true)[0][0],'SD');assert.deepEqual(groupedHosts([host],'missing'),[]);assert.deepEqual(groupedHosts([{...host,favorite:false}],'',true),[]);});
 test('base64 preserves UTF-8 bytes',()=>assert.deepEqual([...bytesFromBase64('w6k=')],[195,169]));
 test('default theme valid',()=>assert.ok(THEMES[defaultConfig().theme]));
+import {semanticRanges,transportLost} from '../src/smart-color.js';
+import {parseMonitor} from '../src/remote-ui.js';
+test('semantic coloring prioritizes failures over success',()=>{const text='not running; enabled; ERROR; root@server: 10.1.2.3';const found=semanticRanges(text).map(x=>[text.slice(x.start,x.end),x.kind]);assert.deepEqual(found,[['not running','error'],['enabled','success'],['ERROR','error'],['root@server','root'],['10.1.2.3','address']]);});
+test('reconnect only after recognized transport loss',()=>{assert.equal(transportLost(255,'client_loop: send disconnect: Broken pipe'),true);assert.equal(transportLost(255,'Permission denied'),false);assert.equal(transportLost(0,'Broken pipe'),false)});
+test('monitoring parses CPU, memory, disk, uptime and load',()=>{const output='LOAD 1.0 0.5 0.2\nUPTIME 86500\nMEM 1000 300\nDISK 1000 800\nCPU1 1 1 1 10 0 0 0 0\nCPU2 3 2 2 16 0 0 0 0\n';let m=parseMonitor(output);assert.equal(m.find(x=>x.label==='RAM').percent,70);assert.equal(m.find(x=>x.label==='CPU').percent,40);assert.equal(m.find(x=>x.label==='Disque /').percent,80);});

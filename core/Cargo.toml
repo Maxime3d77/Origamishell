@@ -1,6 +1,6 @@
 [package]
 name = "origamishell-core"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -13,3 +13,9 @@ argon2 = "0.5"
 chacha20poly1305 = "0.10"
 getrandom = "0.2"
 zeroize = { version = "1.8", features = ["derive"] }
+openssh-sftp-client = "0.15"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "fs", "time"] }
+futures-util = "0.3"
+tempfile = "3"
+bytes = "1"
+sha2 = "0.10"
