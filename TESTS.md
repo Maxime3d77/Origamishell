@@ -40,3 +40,10 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - JavaScript : 9 tests réussis, dont neuf palettes, contraste et choix du thème par connexion. Build Vite réussi.
 - Test navigateur API Tauri simulée : Graphite Melon, deux palettes sur deux terminaux côte à côte, modification d'un profil sans reconnexion, mémorisation et CRT adapté à chacun.
 - Compilation native v0.4.2 et recette Linux graphique encore à valider.
+
+## 0.4.3
+
+- Rust : 10 tests réussis, dont gestion de l'entrée XDG utilisateur, analyse des releases (version numérique, rejet des brouillons, provenance, SHA-256 requis), refus de fichier altéré, remplacement atomique de l'AppImage et conservation de l'ancienne version.
+- JavaScript : 9 tests réussis, build Vite réussi.
+- Test navigateur API Tauri simulée : recherche d'un serveur par IP, indicateur de mise à jour, accès direct à l'onglet, démarrage automatique, confirmation, progression et annonce du redémarrage différé.
+- Les captures et la release 0.4.4 affichée dans le test sont simulées ; le téléchargement et l'installation complets entre deux versions réelles, le gestionnaire de paquets natif et la recette sur Linux restent à valider.

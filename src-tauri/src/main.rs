@@ -1,9 +1,9 @@
-use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer};
+use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates};
 use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
 
-struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>> }
+struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>> }
 #[tauri::command]
 fn load_config(state: State<AppState>) -> Result<Config, String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
@@ -140,6 +140,27 @@ async fn remote_exec(state:State<'_,AppState>,session_id:String,command:String)-
 async fn remote_monitor(state:State<'_,AppState>,session_id:String)->Result<remote::CommandResult,String>{
     state.sessions.remote(&session_id)?.exec(remote::MONITOR_COMMAND).await
 }
+#[tauri::command]
+fn autostart_status()->Result<bool,String>{desktop::autostart_enabled()}
+#[tauri::command]
+fn autostart_set(enabled:bool)->Result<bool,String>{desktop::autostart_set(enabled)}
+#[tauri::command]
+async fn update_check()->Result<updates::UpdateStatus,String>{
+    tauri::async_runtime::spawn_blocking(updates::check).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn update_apply(state:State<'_,AppState>,tag:String,kind:String,destination:Option<String>,install:bool,progress:Channel<updates::Progress>)->Result<updates::Installed,String>{
+    let lock=state.update_lock.clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=lock.try_lock().map_err(|_|"Une mise à jour est déjà en cours".to_string())?;
+        let dest=destination.as_deref().map(std::path::Path::new);
+        updates::apply(&tag,&kind,dest,install,|event|progress.send(event).is_ok())
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn update_open_deb(tag:String,path:String)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||updates::open_deb(&tag,std::path::Path::new(&path))).await.map_err(|e|e.to_string())?
+}
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -152,10 +173,10 @@ fn main() {
                 let Some(v)=weak.upgrade() else{break;};
                 if let Ok(mut guard)=v.lock(){guard.expire();};
             });
-            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()) });
+            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) { let state=window.state::<AppState>(); state.sessions.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
         })

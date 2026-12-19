@@ -259,3 +259,6 @@ pub mod vault;
 pub mod remote;
 
 pub mod transfer;
+
+pub mod desktop;
+pub mod updates;

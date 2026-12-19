@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.3-alpha
+
+- Démarrage automatique XDG facultatif, depuis les préférences.
+- Vérification automatique et manuelle des nouvelles releases GitHub.
+- Téléchargement direct avec contrôle SHA-256 et progression.
+- Remplacement de l'AppImage personnelle après confirmation, conservation de l'ancienne version, sans redémarrage forcé.
+- Téléchargement DEB et ouverture via le gestionnaire de paquets du système.
+
 ## 0.4.2-alpha
 
 - Nouveau thème Graphite Melon (anthracite et jaune melon).

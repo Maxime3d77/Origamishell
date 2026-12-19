@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.2-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.3-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,20 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.3-alpha — démarrage et mises à jour
+
+- **Préférences → Ouvrir OrigamiShell à l'ouverture de session Linux** : création/suppression d'une entrée XDG dans le dossier utilisateur. Le logiciel démarre après connexion à un environnement graphique compatible ; aucun root requis. Conservez l'AppImage dans un dossier permanent.
+- **Mises à jour** : interrogation automatique des Releases GitHub au démarrage puis toutes les six heures, vérification manuelle et indicateur visible dans la barre supérieure. Le canal inclut les préversions alpha.
+- Téléchargement direct des paquets Linux x86_64 du dépôt Maxime3d77/Origamishell. Contrôle de la taille et de l'empreinte SHA-256 fournie par GitHub avant toute installation ou mise à disposition du fichier. Aucun jeton requis.
+- AppImage lancée depuis un dossier personnel accessible en écriture au seul propriétaire : remplacement atomique après confirmation, ancienne AppImage conservée sous le nom `.previous-VERSION`. Fermez et relancez l'application quand vos sessions sont terminées.
+- DEB : téléchargement vérifié puis ouverture possible via le gestionnaire de paquets système (xdg-open), ou installation manuelle avec `sudo apt install /chemin/OrigamiShell_VERSION_amd64.deb`. Une installation système nécessite une autorisation administrateur.
+- Le contrôle SHA-256 protège contre l'altération du téléchargement, mais **ne remplace pas une signature indépendante du mainteneur**. L'installation silencieuse et les mises à jour signées ne sont pas activées. Aucune commande distante ni session SSH n'est interrompue automatiquement.
+- Dépendances d'exécution de la fonction de vérification : `curl` et, pour l'ouverture graphique du DEB, `xdg-utils`. Sur les distributions ne disposant pas de ces outils, installez-les via votre gestionnaire de paquets.
+
+![Préférences et mises à jour GitHub](docs/images/updates-preview.png)
+
+*Aperçu avec une version disponible simulée.*
 
 ## Nouveautés 0.4.2-alpha — Graphite Melon et profils
 
@@ -99,7 +113,7 @@ Installer d'abord les dépendances système (nécessite root une fois seulement)
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential curl pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf openssh-client
+sudo apt install -y build-essential curl pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf openssh-client curl xdg-utils
 ```
 
 Installer Node.js 22 LTS ou 24 LTS depuis une source de confiance ; installer Rust stable avec les instructions officielles de [rustup.rs](https://rustup.rs/). Vérifier que `node`, `npm`, `cargo` sont accessibles et relancer son shell après installation.
@@ -156,7 +170,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 
 ## Sécurité / limites de l'alpha
 
-- Le coffre-fort chiffré local est disponible. L'intégration des clés privées à OpenSSH, la synchronisation Nextcloud et les mises à jour signées sont **prévues mais pas implémentées** dans cette version.
+- Le coffre-fort chiffré local est disponible. L'intégration des clés privées à OpenSSH, la synchronisation Nextcloud et les signatures indépendantes des mises à jour restent **non implémentées** dans cette version.
 - OpenSSH utilise les réglages utilisateur et son fichier known_hosts. La vérification des empreintes est imposée en mode interactif ; vérifier l'empreinte auprès de l'administrateur avant d'accepter un serveur.
 - Les données reçues sont affichées par xterm.js et ne sont jamais interprétées comme du HTML.
 - Aucun historique de saisie n'est enregistré par OrigamiShell ; le shell distant peut enregistrer son propre historique.
@@ -171,7 +185,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 - 0.4 : gestionnaire de fichiers à deux panneaux, transferts d'arborescences, file et progression.
 - 0.5 : synchronisation Nextcloud/WebDAV chiffrée, gestion des conflits et import/export.
 - 0.6 : intégration directe des clés privées du coffre, bastions et tunnels, commandes enregistrées.
-- 0.9 : mises à jour GitHub signées sans root, tests multi-distributions, version anglaise.
+- 0.9 : signature indépendante des mises à jour GitHub, tests multi-distributions, version anglaise.
 
 ## Licence
 
