@@ -1,11 +1,12 @@
 //! Versioned, authenticated local vault. Never use as a shared writable database.
-use crate::{err, Result};
+use crate::{err, Result, platform};
+#[cfg(unix)] use std::os::unix::fs::PermissionsExt;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chacha20poly1305::{aead::{Aead, Payload}, KeyInit, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, OpenOptions}, io::Write, os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    fs::{self, OpenOptions}, io::Write,
     path::{Path, PathBuf}, time::{Duration, Instant},
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -80,13 +81,13 @@ fn read_checked(path:&Path)->Result<Vec<u8>>{
 fn atomic_write(path:&Path,bytes:&[u8],first:bool)->Result<()> {
     let dir=path.parent().ok_or("Chemin invalide")?;
     fs::create_dir_all(dir).map_err(err)?;
-    fs::set_permissions(dir,fs::Permissions::from_mode(0o700)).map_err(err)?;
+    platform::private_dir(dir).map_err(err)?;
     let temp=dir.join(format!(".vault-{}-{}.tmp",std::process::id(),STANDARD.encode(random::<12>()?).replace('/',"_")));
     let result=(||{
-        let mut f=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temp).map_err(err)?;
+        let mut f=platform::private_open(&temp).map_err(err)?;
         f.write_all(bytes).map_err(err)?;f.sync_all().map_err(err)?;drop(f);
         if first{fs::hard_link(&temp,path).map_err(err)?;fs::remove_file(&temp).map_err(err)?;}else{fs::rename(&temp,path).map_err(err)?;}
-        fs::File::open(dir).and_then(|d|d.sync_all()).map_err(err)?;Ok(())
+        platform::sync_dir(dir).map_err(err)?;Ok(())
     })();
     if result.is_err(){let _=fs::remove_file(temp);}
     result
@@ -135,7 +136,7 @@ impl Vault {
             // cannot be reached; never claim that a stale key was erased.
             if let Some(id)=previous{
                 fs::remove_file(marker).map_err(err)?;
-                if crate::keyring::clear(&id).is_err(){return Err("Déverrouillage automatique désactivé. Suppression de la clé impossible : retirez l’entrée OrigamiShell dans votre trousseau Linux.".into())}
+                if crate::keyring::clear(&id).is_err(){return Err("Déverrouillage automatique désactivé. Suppression de la clé impossible : retirez l’entrée OrigamiShell dans votre trousseau système.".into())}
             }
             return Ok(())
         }
@@ -269,7 +270,7 @@ impl Vault {
         let (config,vault)=Self::decode_snapshot(bytes,password)?;
         fs::create_dir_all(config_dir).map_err(err)?;
         let folder=tempfile::Builder::new().prefix("restauration-origami-").tempdir_in(config_dir).map_err(err)?;
-        fs::set_permissions(folder.path(),fs::Permissions::from_mode(0o700)).map_err(err)?;
+        platform::private_dir(folder.path()).map_err(err)?;
         crate::save_config(&folder.path().join("config.json"),&config)?;
         atomic_write(&folder.path().join("vault.json"),&vault,true)?;
         Ok(PreparedRestore{folder:folder.keep(),config,vault})
@@ -282,7 +283,7 @@ impl Vault {
         prepared.config.validate()?;
         // The prepared bytes were decrypted and validated in restore_to_folder.
         let prior=tempfile::Builder::new().prefix("avant-restauration-").tempdir_in(dir).map_err(err)?;
-        fs::set_permissions(prior.path(),fs::Permissions::from_mode(0o700)).map_err(err)?;
+        platform::private_dir(prior.path()).map_err(err)?;
         if fs::metadata(config_path).is_ok_and(|m|m.len()>8*1024*1024){return Err("Configuration locale trop volumineuse ; sauvegardez-la manuellement avant restauration".into())}
         let old_config=match fs::read(config_path){Ok(v)=>Some(v),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,Err(e)=>return Err(err(e))};
         let old_vault=match read_checked(&self.path){Ok(v)=>Some(v),Err(_) if !self.path.exists()=>None,Err(e)=>return Err(e)};
@@ -397,7 +398,7 @@ mod tests{
         assert!(matches!(v.ssh_credential("1","root").unwrap(),crate::auth::Credential::Password(_)));
         assert!(v.ssh_credential("1","other").is_err());
         assert!(v.ssh_credential("missing","root").is_err());
-        let raw=fs::read(&path).unwrap();assert!(!String::from_utf8_lossy(&raw).contains("secret-test-123"));assert_eq!(fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);
+        let raw=fs::read(&path).unwrap();assert!(!String::from_utf8_lossy(&raw).contains("secret-test-123"));#[cfg(unix)] assert_eq!(fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);
         v.lock();assert!(v.list().is_err());assert!(v.ssh_credential("1","root").is_err());assert!(v.unlock("wrong".into()).is_err());
         v.unlock("phrase secrète très longue".into()).unwrap();assert_eq!(v.reveal("1").unwrap(),"secret-test-123");
         v.remove("1").unwrap();assert!(v.list().unwrap().is_empty());v.lock();

@@ -3,7 +3,8 @@ import {open as pickFile} from '@tauri-apps/plugin-dialog';
 const el=(name,cls,txt)=>{const e=document.createElement(name);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e};
 const fmt=v=>{if(v==null)return '—';const units=['o','Kio','Mio','Gio','Tio'];let i=0;while(v>=1024&&i<units.length-1){v/=1024;i++;}return (i?v.toFixed(1):Math.round(v))+' '+units[i]};
 const join=(p,n)=>p==='/'?'/'+n:p.replace(/\/$/,'')+'/'+n;
-const parent=p=>p==='/'?'/':p.slice(0,p.lastIndexOf('/'))||'/';
+const isAbsolute=(side,p)=>p.startsWith('/')||(side==='local'&&/^[A-Za-z]:[\\/]/.test(p));
+const parent=p=>p==='/'||/^[A-Za-z]:\/$/.test(p)||/^\/\/[^/]+\/[^/]+\/?$/.test(p)?p:(p.slice(0,p.lastIndexOf('/')).replace(/^([A-Za-z]:)$/,'$1/')||'/');
 function button(label,fn,cls='secondary-btn'){const b=el('button',cls,label);b.type='button';b.onclick=fn;return b;}
 function modal(title,sub){const d=el('dialog','remote-dialog');const head=el('div','dialog-head');const body=el('div');body.append(el('h2','',title),el('p','',sub));head.append(body,button('×',()=>d.close(),'icon-btn'));d.append(head);document.body.append(d);return d;}
 function sessionFor(tab){if(!tab||tab.mode!=='ssh'||tab.state!=='running'||!tab.runId)throw new Error('Ouvrez une session SSH et authentifiez-vous d’abord.');return tab.runId;}
@@ -49,7 +50,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       panel(side).querySelector('.pane-selected').textContent=n+' sélectionné'+(n>1?'s':'');
       const all=ctl(side,'all');const count=vis.filter(e=>panes[side].selected.has(e.path)).length;all.checked=vis.length>0&&count===vis.length;all.indeterminate=count>0&&count<vis.length;
     }
-    const ready=['local','remote'].every(s=>panes[s].path.startsWith('/'));
+    const ready=['local','remote'].every(s=>isAbsolute(s,panes[s].path));
     f('#sftp-upload-selected').disabled=working||!ready||!selected('local').length;
     f('#sftp-download-selected').disabled=working||!ready||!selected('remote').length;
     f('#sftp-upload').disabled=working||!panes.remote.path.startsWith('/');
@@ -120,7 +121,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     ctl(side,'refresh').onclick=()=>op(()=>refresh(side,state.path));ctl(side,'filter').oninput=()=>renderRows(side);
     ctl(side,'all').onchange=()=>{for(const e of visible(side).filter(transferable))if(ctl(side,'all').checked)state.selected.add(e.path);else state.selected.delete(e.path);renderRows(side)};
     ctl(side,'mkdir').onclick=()=>op(async()=>{
-      if(!state.path.startsWith('/'))throw Error('Ouvrez un dossier valide.');
+      if(!isAbsolute(side,state.path))throw Error('Ouvrez un dossier valide.');
       const name=prompt('Nom du nouveau dossier');if(!name)return;
       if(/[\/\x00-\x1f]/.test(name)||['.','..'].includes(name))throw Error('Nom de dossier invalide');
       const path=join(state.path,name);
@@ -201,7 +202,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   function startTransfer(side,items){
     if(working||!items.length)return;
     const target=panes[side==='local'?'remote':'local'].path;
-    if(!target.startsWith('/')){notify('Sélectionnez un dossier de destination valide.',true);return;}
+    if(!isAbsolute(side==='local'?'remote':'local',target)){notify('Sélectionnez un dossier de destination valide.',true);return;}
     const direction=side==='local'?'upload':'download';
     if(!confirm((direction==='upload'?'Envoyer':'Télécharger')+' '+items.length+' élément(s) vers '+target+' ?\nLes fichiers existants ne sont pas écrasés. Les liens symboliques sont refusés.'))return;
     op(()=>runQueue(direction,items,target));
@@ -240,7 +241,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   f('#transfer-cancel').onclick=async()=>{stopQueue=true;f('#transfer-cancel').disabled=true;f('#transfer-detail').textContent='Annulation demandée…';if(activeTransfer)try{await invoke('transfer_cancel',{transferId:activeTransfer})}catch(e){notify(String(e),true)}};
   f('#sftp-upload-selected').onclick=()=>startTransfer('local',selected('local'));
   f('#sftp-download-selected').onclick=()=>startTransfer('remote',selected('remote'));
-  f('#sftp-upload').onclick=async()=>{if(working)return;try{const paths=await pickFile({multiple:true,directory:false,title:'Sélectionner les fichiers à envoyer'});if(!paths)return;startTransfer('local',(Array.isArray(paths)?paths:[paths]).map(path=>({path,name:path.split('/').at(-1)})));}catch(e){notify(String(e),true)}};
+  f('#sftp-upload').onclick=async()=>{if(working)return;try{const paths=await pickFile({multiple:true,directory:false,title:'Sélectionner les fichiers à envoyer'});if(!paths)return;startTransfer('local',(Array.isArray(paths)?paths:[paths]).map(path=>({path,name:path.split(/[\\/]/).at(-1)})));}catch(e){notify(String(e),true)}};
   async function loadEditor(e){await invoke('editor_open',{...args(),path:e.path,editorId:'editor-'+crypto.randomUUID()});}
   function openEditor(e){if(!working)op(()=>loadEditor(e));}
   async function openFiles(){

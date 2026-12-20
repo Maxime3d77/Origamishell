@@ -29,9 +29,13 @@ export function mountUpdates({isDesktop,notify,openSettings,hasSessions=()=>fals
     if(latest){top.textContent='Mise à jour disponible';top.dataset.state='available';}
     if(!latest)return;
     const installation=state.installation;
+    const nsis=latest.assets.find(a=>a.kind==='nsis');
     const image=latest.assets.find(a=>a.kind==='appimage'),deb=latest.assets.find(a=>a.kind==='deb');
     // A detected install format gets one primary, compatible action. Never silently migrate formats.
-    if(installation?.kind==='deb'&&deb){
+    if(installation?.kind==='nsis'&&nsis){
+      if(done?.kind==='nsis'&&done.path)action('Installer et fermer OrigamiShell',async()=>{if(hasSessions()){notify('Fermez toutes les sessions avant de continuer.',true);return;}try{await invoke('update_open_windows',{tag:done.tag,path:done.path});}catch(e){notify(String(e),true);}},true);
+      else action('Mettre à jour vers '+latest.version,()=>download(nsis,true),true);
+    }else if(installation?.kind==='deb'&&deb){
       action((installation.canInstall?'Mettre à jour vers ':'Préparer la mise à jour ')+latest.version,()=>download(deb,true),true);
     }else if(installation?.kind==='appimage'&&image){
       action(installation.canInstall?'Mettre à jour vers '+latest.version:'Télécharger la nouvelle AppImage',()=>download(image,installation.canInstall),true);
@@ -80,7 +84,7 @@ export function mountUpdates({isDesktop,notify,openSettings,hasSessions=()=>fals
       if(result.installed){notify('Mise à jour installée. Redémarrage disponible.');}
       else{
         show(result.message||'Paquet vérifié et téléchargé.',result.message?'error':'ready');
-        details.textContent=result.path+(asset.kind==='deb'?' · Ouvrez le paquet vérifié avec le bouton ci-dessous ou installez-le avec sudo apt install en indiquant ce chemin.':' · Lancez l’AppImage téléchargée.');
+        details.textContent=result.path+(asset.kind==='deb'?' · Ouvrez le paquet vérifié avec le bouton ci-dessous ou installez-le avec sudo apt install en indiquant ce chemin.':asset.kind==='nsis'?' · Cliquez sur Installer et fermer OrigamiShell.':' · Lancez l’AppImage téléchargée.');
         notify(result.message||'Paquet téléchargé et vérifié.',!!result.message);
       }
     }catch(e){show(String(e),'error');details.textContent='Aucun fichier non vérifié n’est installé.';notify(String(e),true);}

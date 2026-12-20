@@ -1,9 +1,10 @@
+#[cfg(unix)] use std::os::unix::fs::PermissionsExt;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap, fs::{self, OpenOptions}, io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt}, path::Path,
+    path::Path,
     sync::{Arc, Mutex}, thread,
 };
 
@@ -112,14 +113,15 @@ pub fn save_config(path: &Path, config: &Config) -> Result<()> {
     config.validate()?;
     let dir = path.parent().ok_or("Chemin invalide")?;
     fs::create_dir_all(dir).map_err(err)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(err)?;
+    platform::private_dir(dir).map_err(err)?;
     let temp = dir.join(format!(".config-{}-{}.tmp", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_nanos()));
     let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp).map_err(err)?;
+        let mut file = platform::private_open(&temp).map_err(err)?;
         file.write_all(&serde_json::to_vec_pretty(config).map_err(err)?).map_err(err)?;
         file.sync_all().map_err(err)?;
+        drop(file);
         fs::rename(&temp, path).map_err(err)?;
-        fs::File::open(dir).and_then(|d| d.sync_all()).map_err(err)?;
+        platform::sync_dir(dir).map_err(err)?;
         Ok(())
     })();
     if result.is_err() { let _ = fs::remove_file(temp); }
@@ -144,16 +146,21 @@ fn tmux_command(id: &str) -> String {
 }
 fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: Option<&auth::PreparedAuth>) -> Result<CommandBuilder> {
     let mut cmd = match req.mode {
-        Mode::Local => CommandBuilder::new_default_prog(),
+        Mode::Local => {
+            #[cfg(windows)] {CommandBuilder::new(platform::system32().join("WindowsPowerShell").join("v1.0").join("powershell.exe"))}
+            #[cfg(not(windows))] {CommandBuilder::new_default_prog()}
+        },
         Mode::Ssh | Mode::Sftp => {
             let host = req.host.as_ref().ok_or("Connexion manquante")?;
             host.validate()?;
             if host.protocol != "ssh" { return Err("Profil SSH requis".into()); }
             let ssh = matches!(req.mode, Mode::Ssh);
-            let mut c = CommandBuilder::new(if ssh { "/usr/bin/ssh" } else { "/usr/bin/sftp" });
+            let exe=platform::ssh_tool(if ssh {"ssh"}else{"sftp"});
+            if !exe.is_file(){return Err("Client OpenSSH introuvable. Sous Windows, activez Client OpenSSH dans les fonctionnalités facultatives.".into())}
+            let mut c = CommandBuilder::new(exe);
             if ssh {
                 c.arg("-tt");
-                if let Some(remote) = remote {
+                #[cfg(unix)] if let Some(remote) = remote {
                     c.arg("-o"); c.arg("ControlMaster=yes");
                     c.arg("-o"); c.arg("ControlPersist=no");
                     c.arg("-S"); c.arg(remote.socket());
@@ -178,7 +185,7 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
         }
     };
     cmd.env("TERM", "xterm-256color");
-    if let Some(home) = std::env::var_os("HOME") { cmd.cwd(home); }
+    if let Some(home) = platform::home() { cmd.cwd(home); }
     Ok(cmd)
 }
 struct Session {
@@ -301,10 +308,10 @@ mod tests {
         let mut config = Config::default(); let mut profile=host(); profile.terminal_theme="graphite".into(); profile.credential_id="test-id".into(); config.hosts.push(profile);
         save_config(&path, &config).unwrap();
         assert_eq!(load_config(&path).unwrap().hosts, config.hosts);
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)] assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
-    #[test] fn terminal_local() {
+    #[cfg(unix)] #[test] fn terminal_local() {
         let sessions = Sessions::default();
         let (tx, rx) = std::sync::mpsc::channel();
         sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80, manual_auth:false }, move |e| { let _ = tx.send(e); }).unwrap();
@@ -327,17 +334,24 @@ pub mod remote;
 
 pub mod transfer;
 
+#[cfg_attr(windows,path="desktop_windows.rs")]
 pub mod desktop;
 pub mod updates;
 
+#[cfg_attr(windows,path="auth_windows.rs")]
 pub mod auth;
 
 pub mod cloud;
 
+#[cfg_attr(windows,path="keyring_windows.rs")]
 pub mod keyring;
 pub mod backup;
 
+#[cfg_attr(windows,path="rdp_windows.rs")]
 pub mod rdp;
 
-mod rdp_branding;
+#[cfg(unix)] mod rdp_branding;
+#[cfg_attr(windows,path="rdp_embed_windows.rs")]
 pub mod rdp_embed;
+mod rdp_options;
+pub mod platform;

@@ -3,7 +3,8 @@
 use crate::{err,Result};
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{fs::{self,File},io::Read,path::{Path,PathBuf},process::{Command,Stdio},time::Duration,os::unix::fs::{MetadataExt,PermissionsExt}};
+use std::{fs::{self,File},io::Read,path::{Path,PathBuf},process::{Command,Stdio},time::Duration};
+#[cfg(unix)] use std::os::unix::fs::{MetadataExt,PermissionsExt};
 const REPO:&str="https://github.com/Maxime3d77/Origamishell";
 const API:&str="https://api.github.com/repos/Maxime3d77/Origamishell/releases?per_page=30";
 const MAX_ASSET:u64=500*1024*1024;
@@ -54,7 +55,7 @@ fn tag_version(tag:&str)->Option<(&str,(u32,u32,u32,u8))>{
     Some((v,(a,b,c,rank)))
 }
 fn valid_asset(a:&GitAsset,tag:&str,v:&str)->Option<Asset>{
-    let kind=if a.name==format!("OrigamiShell_{v}_amd64.AppImage"){"appimage"}else if a.name==format!("OrigamiShell_{v}_amd64.deb"){"deb"}else{return None};
+    let kind=if a.name==format!("OrigamiShell_{v}_amd64.AppImage"){"appimage"}else if a.name==format!("OrigamiShell_{v}_amd64.deb"){"deb"}else if a.name==format!("OrigamiShell_{v}_x64-setup.exe"){"nsis"}else{return None};
     if a.size==0||a.size>MAX_ASSET{return None}
     let digest=a.digest.as_ref()?.strip_prefix("sha256:")?;
     if digest.len()!=64||!digest.bytes().all(|c|c.is_ascii_hexdigit()){return None}
@@ -71,24 +72,25 @@ fn select(json:&[u8],current:&str,kind:Option<&str>)->Result<Option<Release>>{
     for r in all.iter().filter(|r|!r.draft){
         let Some((v,order))=tag_version(&r.tag_name) else{continue};
         if r.prerelease!=(order.3==0)||order<=local{continue}
-        let assets:Vec<_>=r.assets.iter().filter_map(|a|valid_asset(a,&r.tag_name,v)).collect();
+        let assets:Vec<_>=r.assets.iter().filter_map(|a|valid_asset(a,&r.tag_name,v)).filter(|a|if cfg!(windows){a.kind=="nsis"}else{a.kind!="nsis"}).collect();
         if assets.is_empty() || kind.is_some_and(|k|!assets.iter().any(|a|a.kind==k)){continue}
         if best.as_ref().is_none_or(|(old,_)|order>*old){best=Some((order,Release{version:v.into(),tag:r.tag_name.clone(),assets}));}
     }
     Ok(best.map(|(_,r)|r))
 }
 fn curl()->Command{
-    let mut c=Command::new("/usr/bin/curl");
+    let mut c=crate::platform::curl();
     // Ignore .curlrc. Enforce HTTPS and the system TLS trust store.
     c.args(["-q","--fail","--silent","--show-error","--proto","=https","--proto-redir","=https","--connect-timeout","10","--user-agent","OrigamiShell-Updater"]);
     c
 }
 fn latest(kind:Option<&str>)->Result<Option<Release>>{
-    if std::env::consts::ARCH!="x86_64"{return Err("Les paquets GitHub actuels ciblent Linux x86_64".into())}
+    if std::env::consts::ARCH!="x86_64"{return Err("Les paquets GitHub actuels ciblent x86_64".into())}
     let out=curl().args(["--max-time","25","--max-filesize",&MAX_JSON.to_string(),"--header","Accept: application/vnd.github+json","--url",API]).output().map_err(|e|format!("Vérification GitHub impossible (curl requis) : {e}"))?;
     if !out.status.success(){return Err("GitHub indisponible ou limite API atteinte. Réessayez plus tard.".into())}
     select(&out.stdout,CURRENT,kind)
 }
+#[cfg(unix)]
 fn uid()->Result<u32>{
     let status=fs::read_to_string("/proc/self/status").map_err(err)?;
     status.lines().find(|line|line.starts_with("Uid:")).and_then(|line|line.split_whitespace().nth(2)).and_then(|v|v.parse().ok()).ok_or("UID indisponible".into())
@@ -98,6 +100,7 @@ fn appimage_magic(path:&Path)->Result<bool>{
     let mut buf=[0;11];f.read_exact(&mut buf).map_err(err)?;
     Ok(&buf[..4]==b"\x7fELF"&&&buf[8..11]==b"AI\x02")
 }
+#[cfg(unix)]
 fn owned_appimage()->Result<PathBuf>{
     let path=PathBuf::from(std::env::var_os("APPIMAGE").ok_or("OrigamiShell n'est pas lancé depuis une AppImage")?);
     if !path.is_absolute(){return Err("Chemin AppImage non absolu".into())}
@@ -115,30 +118,36 @@ const DEB_PACKAGE:&str="origami-shell";
 const APT:&str="/usr/bin/apt-get";
 const PKEXEC:&str="/usr/bin/pkexec";
 const PKCON:&str="/usr/bin/pkcon";
+#[cfg(unix)]
 fn executable(path:&str)->bool{
     fs::metadata(path).is_ok_and(|m|m.is_file()&&m.mode()&0o111!=0)
 }
+#[cfg(unix)]
 fn package_owner_matches(output:&str,path:&Path)->bool{
     output.lines().any(|line|line.split_once(": ").is_some_and(|(package,file)|
         matches!(package,"origami-shell"|"origami-shell:amd64") && Path::new(file)==path))
 }
+#[cfg(unix)]
 fn installed_deb_version()->Result<String>{
     let out=Command::new("/usr/bin/dpkg-query").args(["-W","-f=${db:Status-Abbrev}\t${Version}","--",DEB_PACKAGE]).output().map_err(err)?;
     if !out.status.success(){return Err("Paquet OrigamiShell non installé".into())}
     parse_deb_status(&String::from_utf8_lossy(&out.stdout))
 }
+#[cfg(unix)]
 fn parse_deb_status(line:&str)->Result<String>{
     let (status,version)=line.split_once('\t').ok_or("État du paquet illisible")?;
     let version=version.trim();
     if status!="ii "||version.is_empty(){return Err("Paquet OrigamiShell non configuré".into())}
     Ok(version.into())
 }
+#[cfg(unix)]
 fn deb_owner(path:&Path)->bool{
     // Match the exact installed executable, not just the presence of APT or the distro name.
     if path!=Path::new("/usr/bin/origamishell"){return false}
     let Ok(out)=Command::new("/usr/bin/dpkg-query").args(["-S","--"]).arg(path).output() else{return false};
     out.status.success() && package_owner_matches(&String::from_utf8_lossy(&out.stdout),path) && installed_deb_version().is_ok()
 }
+#[cfg(unix)]
 pub fn detect_installation()->Installation{
     if std::env::var_os("APPIMAGE").is_some(){
         return match owned_appimage(){
@@ -178,6 +187,7 @@ fn verify(path:&Path,asset:&Asset)->Result<()>{
     if format!("{:x}",h.finalize())!=asset.digest{return Err("Empreinte SHA-256 incorrecte ; fichier refusé".into())}
     if asset.kind=="appimage"&&!appimage_magic(path)?{return Err("Format AppImage invalide".into())}
     if asset.kind=="deb"{let mut f=File::open(path).map_err(err)?;let mut b=[0;8];f.read_exact(&mut b).map_err(err)?;if &b!=b"!<arch>\n"{return Err("Format DEB invalide".into())}}
+    if asset.kind=="nsis"{let mut f=File::open(path).map_err(err)?;let mut b=[0;2];f.read_exact(&mut b).map_err(err)?;if &b!=b"MZ"{return Err("Format EXE invalide".into())}}
     Ok(())
 }
 fn download(asset:&Asset,tmp:&Path,mut progress:impl FnMut(Progress)->bool)->Result<()>{
@@ -198,6 +208,7 @@ fn download(asset:&Asset,tmp:&Path,mut progress:impl FnMut(Progress)->bool)->Res
     if !progress(Progress{phase:"verify",bytes:asset.size,total:asset.size}){return Err("Téléchargement annulé".into())}
     verify(tmp,asset)
 }
+#[cfg(unix)]
 fn deb_metadata(path:&Path,version:&str)->Result<()>{
     for (field,expected) in [("Package",DEB_PACKAGE),("Version",version),("Architecture","amd64")]{
         let out=Command::new("/usr/bin/dpkg-deb").arg("-f").arg(path).arg(field).output().map_err(err)?;
@@ -207,6 +218,7 @@ fn deb_metadata(path:&Path,version:&str)->Result<()>{
     }
     Ok(())
 }
+#[cfg(unix)]
 fn deb_installer(method:&str,path:&Path)->Result<Command>{
     if !path.is_absolute(){return Err("Chemin de paquet invalide".into())}
     let mut command=match method{
@@ -218,6 +230,7 @@ fn deb_installer(method:&str,path:&Path)->Result<Command>{
     command.arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(command)
 }
+#[cfg(unix)]
 fn install_deb(asset:&Asset,release:&Release,installation:&Installation,mut progress:impl FnMut(Progress)->bool)->Result<Installed>{
     let target=installation.path.as_ref().ok_or("Exécutable introuvable")?;
     // Private directory, non-predictable name, no shell interpolation.
@@ -259,6 +272,7 @@ fn install_deb(asset:&Asset,release:&Release,installation:&Installation,mut prog
     let _=folder.keep();
     Ok(Installed{path:path.to_string_lossy().into_owned(),backup:None,installed:false,kind:"deb".into(),message:Some(message)})
 }
+#[cfg(unix)]
 pub fn apply(expected_tag:&str,kind:&str,destination:Option<&Path>,install:bool,progress:impl FnMut(Progress)->bool)->Result<Installed>{
     let release=latest(Some(kind))?.ok_or("Aucune version plus récente disponible")?;
     if release.tag!=expected_tag{return Err("La version GitHub a changé ; vérifiez à nouveau avant de télécharger".into())}
@@ -288,6 +302,7 @@ pub fn apply(expected_tag:&str,kind:&str,destination:Option<&Path>,install:bool,
     let backup=commit_verified(tmp,&path,install,CURRENT)?;
     Ok(Installed{path:path.to_string_lossy().into_owned(),backup,installed:install,kind:kind.into(),message:None})
 }
+#[cfg(unix)]
 fn commit_verified(tmp:tempfile::NamedTempFile,path:&Path,install:bool,current:&str)->Result<Option<String>>{
     let dir=path.parent().ok_or("Dossier de destination indisponible")?;
     let backup=if install{
@@ -303,6 +318,7 @@ fn commit_verified(tmp:tempfile::NamedTempFile,path:&Path,install:bool,current:&
     Ok(backup)
 }
 /// Launch the desktop's normal package handler after rechecking the file.
+#[cfg(unix)]
 pub fn open_deb(expected_tag:&str,path:&Path)->Result<()>{
     let release=latest(Some("deb"))?.ok_or("Aucune version plus récente disponible")?;
     if release.tag!=expected_tag{return Err("La version GitHub a changé ; vérifiez de nouveau le paquet".into())}
@@ -312,7 +328,36 @@ pub fn open_deb(expected_tag:&str,path:&Path)->Result<()>{
     Command::new("/usr/bin/xdg-open").arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(err)?;
     Ok(())
 }
-#[cfg(test)]
+#[cfg(windows)]
+pub fn detect_installation()->Installation{Installation{kind:"nsis",method:"installer",can_install:true,detail:"Windows x64 · installateur utilisateur".into(),path:None}}
+#[cfg(windows)]
+pub fn apply(expected_tag:&str,kind:&str,destination:Option<&Path>,install:bool,progress:impl FnMut(Progress)->bool)->Result<Installed>{
+    if kind!="nsis"{return Err("Installateur Windows requis".into())}
+    let release=latest(Some(kind))?.ok_or("Aucune version plus récente disponible")?;
+    if release.tag!=expected_tag{return Err("La version GitHub a changé".into())}
+    let asset=release.assets.iter().find(|a|a.kind==kind).ok_or("Installateur non disponible")?;
+    let folder=if install{Some(tempfile::Builder::new().prefix("origami-update-").tempdir().map_err(err)?)}else{None};
+    let path=if let Some(f)=&folder{f.path().join(&asset.name)}else{destination.ok_or("Destination requise")?.to_owned()};
+    if !path.is_absolute()||path.file_name().and_then(|n|n.to_str())!=Some(asset.name.as_str()){return Err("Chemin de destination invalide".into())}
+    let tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Dossier requis")?).map_err(err)?;
+    download(asset,tmp.path(),progress)?;tmp.as_file().sync_all().map_err(err)?;
+    tmp.persist_noclobber(&path).map_err(err)?;
+    if let Some(f)=folder{let _=f.keep();}
+    Ok(Installed{path:path.to_string_lossy().into_owned(),backup:None,installed:false,kind:kind.into(),message:None})
+}
+#[cfg(windows)]
+pub fn open_windows(expected_tag:&str,path:&Path)->Result<()>{
+    let release=latest(Some("nsis"))?.ok_or("Aucune version plus récente disponible")?;
+    if release.tag!=expected_tag{return Err("La version GitHub a changé".into())}
+    let asset=release.assets.iter().find(|a|a.kind=="nsis").ok_or("Installateur indisponible")?;
+    if !path.is_absolute()||path.file_name().and_then(|n|n.to_str())!=Some(asset.name.as_str()){return Err("Chemin invalide".into())}
+    verify(path,asset)?;Command::new(path).spawn().map_err(err)?;Ok(())
+}
+#[cfg(not(windows))]
+pub fn open_windows(_tag:&str,_path:&Path)->Result<()>{Err("Installateur réservé à Windows".into())}
+#[cfg(windows)]
+pub fn open_deb(_tag:&str,_path:&Path)->Result<()>{Err("Paquet réservé à Linux".into())}
+#[cfg(all(test,unix))]
 mod tests{
     use super::*;
     #[test]fn select_github_release(){
@@ -384,5 +429,17 @@ mod tests{
         assert!(verify(&path,&asset).is_ok());
         asset.digest="0".repeat(64);assert!(verify(&path,&asset).is_err());
         asset.size+=1;assert!(verify(&path,&asset).is_err());
+    }
+}
+#[cfg(all(test,windows))]
+mod windows_tests{
+    use super::*;
+    #[test]fn win_selects_only_nsis(){
+        let data=serde_json::json!([{"tag_name":"v9.1.0-alpha","draft":false,"prerelease":true,"assets":[
+            {"name":"OrigamiShell_9.1.0_x64-setup.exe","size":20,"digest":format!("sha256:{}","a".repeat(64)),"browser_download_url":format!("{REPO}/releases/download/v9.1.0-alpha/OrigamiShell_9.1.0_x64-setup.exe")},
+            {"name":"OrigamiShell_9.1.0_amd64.deb","size":20,"digest":format!("sha256:{}","a".repeat(64)),"browser_download_url":format!("{REPO}/releases/download/v9.1.0-alpha/OrigamiShell_9.1.0_amd64.deb")}
+        ]}]);
+        let release=select(&serde_json::to_vec(&data).unwrap(),"0.7.0",Some("nsis")).unwrap().unwrap();
+        assert_eq!(release.assets.len(),1);assert_eq!(release.assets[0].kind,"nsis");
     }
 }

@@ -5,21 +5,22 @@ use futures_util::StreamExt;
 use openssh_sftp_client::{Sftp, SftpOptions, metadata::{MetaData, MetaDataBuilder, Permissions}};
 use serde::Serialize;
 use sha2::{Sha256, Digest};
-use std::{path::{Path, PathBuf}, process::Stdio, os::unix::fs::PermissionsExt, time::Duration};
+use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, process::{Child,Command}, time::timeout};
 use tempfile::TempDir;
 
-pub struct RemoteControl { host: Host, _dir: TempDir, socket: PathBuf }
+pub struct RemoteControl { host: Host, #[cfg(unix)] _dir: TempDir, #[cfg(unix)] socket: PathBuf }
 impl RemoteControl {
     pub fn new(host: Host) -> Result<Self> {
         host.validate()?;
-        let dir = tempfile::Builder::new().prefix("origami-").tempdir_in("/tmp").map_err(err)?;
-        std::fs::set_permissions(dir.path(),std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+        #[cfg(windows)] {return Ok(Self{host});}
+        #[cfg(unix)] {let dir = tempfile::Builder::new().prefix("origami-").tempdir_in("/tmp").map_err(err)?;
+        crate::platform::private_dir(dir.path()).map_err(err)?;
         let socket=dir.path().join("ssh.sock");
-        Ok(Self{host,_dir:dir,socket})
+        Ok(Self{host,_dir:dir,socket})}
     }
-    pub fn socket(&self) -> &Path { &self.socket }
-    fn command(&self, subsystem: bool) -> Result<Command> {
+    #[cfg(unix)] pub fn socket(&self) -> &Path { &self.socket }
+    #[cfg(unix)] fn command(&self, subsystem: bool) -> Result<Command> {
         use std::os::unix::fs::FileTypeExt;
         // A missing master must never trigger a new SSH authentication.
         if !std::fs::symlink_metadata(&self.socket).is_ok_and(|m|m.file_type().is_socket()) {
@@ -31,6 +32,17 @@ impl RemoteControl {
             c.arg("-o").arg(option);
         }
         if subsystem {c.arg("-s");}
+        c.arg("--").arg(format!("{}@{}",self.host.username,self.host.address));
+        Ok(c)
+    }
+    #[cfg(windows)]
+    fn command(&self, subsystem:bool)->Result<Command>{
+        if !self.host.credential_id.is_empty() && self.host.identity.is_empty(){return Err("Windows : pour le SFTP graphique et les outils distants, configurez une clé SSH locale ou utilisez un profil sans compte du coffre avec ssh-agent. Le SFTP en console accepte le mot de passe.".into())}
+        let mut c=Command::new(crate::platform::ssh_tool("ssh"));
+        c.kill_on_drop(true).arg("-T").arg("-F").arg("none").arg("-p").arg(self.host.port.to_string());
+        for option in ["BatchMode=yes","StrictHostKeyChecking=yes","PreferredAuthentications=publickey","PasswordAuthentication=no","KbdInteractiveAuthentication=no","ClearAllForwardings=yes","ForwardAgent=no","ForwardX11=no","ConnectTimeout=5","PermitLocalCommand=no"]{c.arg("-o").arg(option);}
+        if !self.host.identity.is_empty(){c.arg("-i").arg(&self.host.identity).arg("-o").arg("IdentitiesOnly=yes");}
+        if subsystem{c.arg("-s");}
         c.arg("--").arg(format!("{}@{}",self.host.username,self.host.address));
         Ok(c)
     }
@@ -87,6 +99,10 @@ pub(crate) fn checked(path:&str)->Result<&Path>{
     if path.is_empty()||path.len()>8192||path.chars().any(|c|c.is_control()){return Err("Chemin invalide".into())}Ok(Path::new(path))
 }
 pub(crate) fn path_string(p:&Path)->Result<String>{p.to_str().filter(|s|!s.chars().any(|c|c.is_control())).map(str::to_owned).ok_or("Nom non UTF-8 ou contenant un caractère de contrôle".into())}
+pub(crate) fn remote_join(base:&Path,name:&str)->Result<PathBuf>{
+    if name.is_empty()||matches!(name,"."|"..")||name.contains('/')||name.chars().any(|c|c.is_control())||cfg!(windows)&&name.contains(['\\',':']){return Err("Nom distant non pris en charge".into())}
+    Ok(PathBuf::from(format!("{}/{}",path_string(base)?.trim_end_matches('/'),name)))
+}
 #[derive(Serialize)] pub struct Entry{pub name:String,pub path:String,pub kind:String,pub size:Option<u64>,pub permissions:Option<String>}
 #[derive(Serialize)] pub struct Directory{pub path:String,pub entries:Vec<Entry>,pub omitted:usize}
 pub async fn list(sftp:&Sftp,path:&str)->Result<Directory>{
@@ -101,7 +117,7 @@ pub async fn list(sftp:&Sftp,path:&str)->Result<Directory>{
         let Ok(name)=path_string(raw) else {omitted+=1;continue};
         if raw.components().count()!=1||raw.is_absolute()||name.contains('/'){omitted+=1;continue;}
         let m=e.metadata();let kind=m.file_type().map(|t|if t.is_dir(){"directory"}else if t.is_file(){"file"}else if t.is_symlink(){"symlink"}else{"other"}).unwrap_or("other");
-        let p=base.join(&name);
+        let p=match remote_join(&base,&name){Ok(p)=>p,Err(_)=>{omitted+=1;continue}};
         out.push(Entry{name,path:path_string(&p)?,kind:kind.into(),size:m.len(),permissions:m.permissions().map(|p|format!("{:04o}",p.as_raw().bits()))});
         if out.len()>=20000{return Err("Répertoire de plus de 20 000 entrées : indiquez un sous-répertoire".into())}
     }
@@ -121,8 +137,8 @@ pub async fn download(sftp:&Sftp,remote:&str,local:&str)->Result<u64>{
     let p=checked(remote)?;regular(sftp,p).await?;
     let mut rf=sftp.open(p).await.map_err(err)?;
     let path=checked(local)?;
-    if !path.is_absolute(){return Err("Chemin local absolu requis".into())}
-    let mut f=tokio::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(path).await.map_err(err)?;
+    crate::platform::validate_local_path(path)?;
+    let mut f=crate::platform::private_async_open(path).await.map_err(err)?;
     let mut count=0u64;
     let res=async{
         while let Some(b)=rf.read(CHUNK,BytesMut::new()).await.map_err(err)?{f.write_all(&b).await.map_err(err)?;count+=b.len() as u64;}
@@ -131,7 +147,7 @@ pub async fn download(sftp:&Sftp,remote:&str,local:&str)->Result<u64>{
     drop(f);if res.is_err(){let _=tokio::fs::remove_file(path).await;}res
 }
 pub async fn upload(sftp:&Sftp,local:&str,remote:&str)->Result<u64>{
-    let path=checked(local)?;if !path.is_absolute(){return Err("Chemin local absolu requis".into())}
+    let path=checked(local)?;crate::platform::validate_local_path(path)?;
     let mut f=tokio::fs::File::open(path).await.map_err(err)?;
     if !f.metadata().await.map_err(err)?.is_file(){return Err("Fichier local régulier requis".into())}
     let mut rf=sftp.options().write(true).create_new(true).open(checked(remote)?).await.map_err(err)?;
@@ -143,7 +159,7 @@ pub async fn upload(sftp:&Sftp,local:&str,remote:&str)->Result<u64>{
 pub async fn mkdir(sftp:&Sftp,path:&str)->Result<()> {sftp.fs().create_dir(checked(path)?).await.map_err(err)}
 fn mutation_path(path:&str)->Result<&Path>{
     let p=checked(path)?;
-    if !p.is_absolute()||p.file_name().is_none()||path.split('/').any(|c|matches!(c,"."|"..")){
+    if !path.starts_with('/')||p.file_name().is_none()||path.split('/').any(|c|matches!(c,"."|"..")){
         return Err("Chemin absolu de fichier ou dossier requis (hors racine et ..)".into())
     }
     Ok(p)
@@ -220,14 +236,14 @@ pub async fn save_text(sftp:&Sftp,path:&str,revision:&str,text:&str)->Result<Sav
     if text.len()>EDIT_LIMIT||text.contains('\0'){return Err("Texte invalide ou trop volumineux".into())}
     if !sftp.support_posix_rename(){return Err("Le serveur ne fournit pas le renommage atomique POSIX".into())}
     let p=checked(path)?;
-    let parent=p.parent().ok_or("Chemin du fichier invalide")?;
+    let parent=Path::new(path.rsplit_once('/').map(|(parent,_)|if parent.is_empty(){"/"}else{parent}).ok_or("Chemin du fichier invalide")?);
     let (old,meta)=read_small(sftp,p).await?;
     if digest(&old)!=revision{return Err("Le fichier distant a changé ; rechargez-le avant d'enregistrer".into())}
     let mode=meta.permissions().ok_or("Permissions indisponibles")?;
     if mode.suid()||mode.sgid(){return Err("Édition des fichiers setuid/setgid refusée".into())}
     let mut random=[0u8;12];getrandom::getrandom(&mut random).map_err(err)?;
     let suffix=random.iter().map(|x|format!("{:02x}",x)).collect::<String>();
-    let backup=parent.join(format!(".origami-backup-{suffix}"));let temp=parent.join(format!(".origami-edit-{suffix}"));
+    let backup=remote_join(parent,&format!(".origami-backup-{suffix}"))?;let temp=remote_join(parent,&format!(".origami-edit-{suffix}"))?;
     write_new(sftp,&backup,&old,None).await?;
     let result=async{
         write_new(sftp,&temp,text.as_bytes(),Some(meta)).await?;
@@ -238,7 +254,7 @@ pub async fn save_text(sftp:&Sftp,path:&str,revision:&str,text:&str)->Result<Sav
     if let Err(e)=result {let _=sftp.fs().remove_file(&temp).await;return Err(format!("{e} ; sauvegarde : {}",backup.display()));}
     Ok(SavedText{revision:digest(text.as_bytes()),backup:path_string(&backup)?})
 }
-#[cfg(test)]
+#[cfg(all(test,unix))]
 mod tests{
     use super::*;
     #[tokio::test]

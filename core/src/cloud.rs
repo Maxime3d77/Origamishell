@@ -52,10 +52,10 @@ fn request(credential:&SavedCredential,filename:&str,upload:Option<&Path>,downlo
     let url=format!("{base}/{filename}");
     let auth=auth_config(credential)?;
     // No redirects, no .curlrc, HTTPS only, TLS certificate verified by the system.
-    let mut curl=Command::new("/usr/bin/curl");
+    let mut curl=crate::platform::curl();
     curl.args(["-q","--config","-","--basic","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","120","--max-filesize",&MAX_BACKUP.to_string(),"--write-out","%{http_code}","--url",&url]);
     if let Some(path)=upload{
-        curl.args(["--header","If-None-Match: *","--header","Content-Type: application/octet-stream","--upload-file"]).arg(path).args(["--output","/dev/null"]);
+        curl.args(["--header","If-None-Match: *","--header","Content-Type: application/octet-stream","--upload-file"]).arg(path).args(["--output",crate::platform::null_device()]);
     } else if let Some(path)=download{curl.arg("--output").arg(path);}
     else{return Err("Opération WebDAV invalide".into())}
     let mut child=curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e|format!("curl indisponible : {e}"))?;
@@ -168,7 +168,7 @@ fn curl_small(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredent
 }
 fn curl_bounded(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredential>,ocs:bool,xml:Option<&str>,headers:&[&str],max_size:usize)->Result<(u16,Zeroizing<Vec<u8>>)>{
     if ocs{origin(url.strip_suffix("?format=json").ok_or("Requête OCS invalide")?)?;}else{origin(url)?;}
-    let mut curl=Command::new("/usr/bin/curl");
+    let mut curl=crate::platform::curl();
     curl.args(["-q","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","25","--max-filesize",&max_size.to_string(),"--user-agent","OrigamiShell","--write-out","%{http_code}","--request",method,"--url",url]);
     if ocs{curl.args(["--header","OCS-APIRequest: true","--header","Accept: application/json"]);}
     if let Some(body)=xml{curl.args(["--header","Content-Type: application/xml; charset=utf-8","--data-binary",body]);}
@@ -204,8 +204,8 @@ pub fn begin_login(base:&str)->Result<LoginFlow>{
     if status!=200{return Err(format!("Impossible d’initier l’autorisation Nextcloud (HTTP {status})."))}
     let (mut flow,login)=parse_login(&base,&body)?;
     flow.folder_id=folder_id;
-    let mut browser=Command::new("/usr/bin/xdg-open").arg(login).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e|format!("Navigateur système indisponible : {e}"))?;
-    std::thread::spawn(move||{let _=browser.wait();});
+    crate::platform::open_browser(&login)?;
+    
     Ok(flow)
 }
 fn folder_search_xml(uid:&str,id:u64)->String{
@@ -402,7 +402,7 @@ pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
     Ok(Some(credential))
 }
 
-#[cfg(test)]
+#[cfg(all(test,unix))]
 mod tests{
     use super::*;
     #[test]fn local_rotation_preserves_new_and_unrelated_entries(){

@@ -3,9 +3,9 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.6.1-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.7.0-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
 
-Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
+Gestionnaire SSH/SFTP/RDP et terminal local open source, pour Linux et Windows (alpha).
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
 
 Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) · [Téléchargements / Releases](https://github.com/Maxime3d77/Origamishell/releases) · [Compilations / Actions](https://github.com/Maxime3d77/Origamishell/actions).
@@ -25,7 +25,14 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Onglets, écran partagé (deux onglets), fermeture et reconnexion manuelle, recherche dans le terminal.
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
-- Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+- Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600 sous Linux ou protégé par les ACL du profil utilisateur Windows. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Windows 10/11 x64 — première alpha
+- L’installateur Windows `OrigamiShell_0.7.0_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
+- Terminal local PowerShell via ConPTY ; SSH et SFTP en console via le **Client OpenSSH** de Windows (fonctionnalité facultative, à installer si absent). Onglets, duplication, snippets, thèmes et tmux distant restent accessibles.
+- Coffre chiffré, trousseau Gestionnaire d’identifiants Windows et sauvegardes Nextcloud/dossier. Les chemins locaux doivent être adaptés à la machine. L’authentification SSH est interactive ou via clé locale/agent ; aucun secret du coffre n’est transmis automatiquement au moteur Windows. Le SFTP graphique, l’éditeur distant et les commandes de supervision nécessitent une clé locale/agent et une empreinte déjà vérifiée. Le SFTP console permet une saisie interactive du mot de passe.
+- RDP via `mstsc.exe`, fenêtre native séparée, presse-papiers, audio, multimoniteur, mise à l’échelle. Authentification par Windows, pas d’injection automatique du coffre. Pas d’intégration RDP à l’onglet ni partage ciblé d’un dossier ; les réglages FreeRDP spécifiques ne sont pas tous transposables. Le mode certificat « première confiance » correspond à la confirmation Windows, pas à l’épinglage FreeRDP.
+- Mise à jour : sélection du nouvel installateur EXE, contrôle de taille et SHA-256 par GitHub, lancement de l’installateur après fermeture des sessions. Aucun changement du format Linux.
 
 ## Nouveautés 0.6.1-alpha — duplication des sessions SSH
 

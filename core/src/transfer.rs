@@ -3,7 +3,7 @@ use crate::{err, Result, remote::{self,Directory,Entry}};
 use bytes::BytesMut;
 use openssh_sftp_client::{Sftp,metadata::Permissions};
 use serde::{Deserialize,Serialize};
-use std::{path::{Path,PathBuf},os::unix::fs::PermissionsExt,sync::atomic::{AtomicBool,Ordering},time::{Instant,Duration}};
+use std::{path::{Path,PathBuf},sync::atomic::{AtomicBool,Ordering},time::{Instant,Duration}};
 use tokio::{fs,io::{AsyncReadExt,AsyncWriteExt}};
 const MAX_ITEMS:usize=10_000;
 const MAX_DEPTH:usize=64;
@@ -11,11 +11,11 @@ const CHUNK:u32=32_768;
 
 fn absolute(s:&str)->Result<&Path>{
     let p=remote::checked(s)?;
-    if !p.is_absolute(){return Err("Chemin absolu requis".into())}
+    crate::platform::validate_local_path(p)?;
     Ok(p)
 }
 fn local_path(s:&str)->Result<PathBuf>{
-    if s=="."||s=="~"{return std::env::var_os("HOME").map(PathBuf::from).ok_or("Dossier personnel indisponible".into())}
+    if s=="."||s=="~"{return crate::platform::home().ok_or("Dossier personnel indisponible".into())}
     Ok(absolute(s)?.to_owned())
 }
 pub async fn local_list(path:&str)->Result<Directory>{
@@ -25,15 +25,15 @@ pub async fn local_list(path:&str)->Result<Directory>{
     while let Some(e)=iter.next_entry().await.map_err(err)?{
         let name=match remote::path_string(Path::new(&e.file_name())){Ok(n)=>n,Err(_)=>{omitted+=1;continue}};
         let m=fs::symlink_metadata(e.path()).await.map_err(err)?;let t=m.file_type();
-        let kind=if t.is_dir(){"directory"}else if t.is_file(){"file"}else if t.is_symlink(){"symlink"}else{"other"};
-        entries.push(Entry{name,path:remote::path_string(&e.path())?,kind:kind.into(),size:Some(m.len()),permissions:Some(format!("{:04o}",m.permissions().mode()&0o7777))});
+        let kind=if crate::platform::local_reparse_point(&m){"symlink"}else if t.is_dir(){"directory"}else if t.is_file(){"file"}else if t.is_symlink(){"symlink"}else{"other"};
+        entries.push(Entry{name,path:crate::platform::local_path_string(&e.path())?,kind:kind.into(),size:Some(m.len()),permissions:crate::platform::local_permissions(&m)});
         if entries.len()>=20_000{return Err("Répertoire de plus de 20 000 entrées".into())}
     }
     entries.sort_by(|a,b|(a.kind!="directory",&a.name).cmp(&(b.kind!="directory",&b.name)));
-    Ok(Directory{path:remote::path_string(&base)?,entries,omitted})
+    Ok(Directory{path:crate::platform::local_path_string(&base)?,entries,omitted})
 }
 pub async fn local_mkdir(path:&str)->Result<()>{
-    fs::DirBuilder::new().mode(0o700).create(absolute(path)?).await.map_err(err)
+    crate::platform::private_mkdir(absolute(path)?).await.map_err(err)
 }
 #[derive(Clone,Copy,Debug,Deserialize,PartialEq)]
 #[serde(rename_all="lowercase")]
@@ -51,7 +51,9 @@ struct Planned{source:PathBuf,dest:PathBuf,dir:bool,size:u64}
 fn check_cancel(cancel:&AtomicBool)->Result<()>{
     if cancel.load(Ordering::Relaxed){Err("Transfert annulé ; conservez ou supprimez les éléments partiels après vérification.".into())}else{Ok(())}
 }
-fn safe_child(base:&Path,name:&str)->Result<PathBuf>{
+fn safe_child(base:&Path,name:&str,local:bool)->Result<PathBuf>{
+    if !local{return remote::remote_join(base,name)}
+    #[cfg(windows)] if !crate::platform::safe_local_name(name){return Err("Nom incompatible avec Windows".into())}
     if name.is_empty()||name=="."||name==".."||name.contains('/')||name.chars().any(|c|c.is_control()){return Err("Nom de fichier non pris en charge".into())}
     Ok(base.join(name))
 }
@@ -64,14 +66,14 @@ async fn plan(sftp:&Sftp,direction:Direction,source:&Path,dest:&Path,cancel:&Ato
         if depth>MAX_DEPTH||out.len()+pending.len()>=MAX_ITEMS{return Err("Arborescence limitée à 10 000 éléments et 64 niveaux par transfert".into())}
         // lstat on both sides: no symlinks or special files in recursive transfers.
         let (is_dir,size)=match direction{
-            Direction::Upload=>{let m=fs::symlink_metadata(&src).await.map_err(err)?;if m.is_dir(){(true,0)}else if m.is_file(){(false,m.len())}else{return Err(unsupported(&src))}},
+            Direction::Upload=>{let m=fs::symlink_metadata(&src).await.map_err(err)?;if crate::platform::local_reparse_point(&m){return Err(unsupported(&src))}if m.is_dir(){(true,0)}else if m.is_file(){(false,m.len())}else{return Err(unsupported(&src))}},
             Direction::Download=>{let m=sftp.fs().symlink_metadata(&src).await.map_err(err)?;let t=m.file_type().ok_or_else(||unsupported(&src))?;if t.is_dir(){(true,0)}else if t.is_file(){(false,m.len().ok_or("Taille distante indisponible")?)}else{return Err(unsupported(&src))}},
         };
         if is_dir{
             let d=match direction{Direction::Upload=>local_list(&remote::path_string(&src)?).await?,Direction::Download=>remote::list(sftp,&remote::path_string(&src)?).await?};
             if d.omitted>0{return Err("Un dossier contient des noms non pris en charge : aucun transfert démarré".into())}
             if out.len()+pending.len()+d.entries.len()+1>MAX_ITEMS{return Err("Limite de 10 000 éléments atteinte".into())}
-            for e in d.entries.into_iter().rev(){pending.push((safe_child(&src,&e.name)?,safe_child(&dst,&e.name)?,depth+1))}
+            for e in d.entries.into_iter().rev(){pending.push((safe_child(&src,&e.name,direction==Direction::Upload)?,safe_child(&dst,&e.name,direction==Direction::Download)?,depth+1))}
         }
         total=total.checked_add(size).ok_or("Taille totale trop importante")?;
         out.push(Planned{source:src,dest:dst,dir:is_dir,size});
@@ -84,7 +86,7 @@ async fn copy_file(sftp:&Sftp,dir:Direction,p:&Planned,cancel:&AtomicBool,mut ti
     match dir{
         Direction::Upload=>{
             let m=fs::symlink_metadata(&p.source).await.map_err(err)?;
-            if !m.is_file()||m.len()!=p.size{return Err("Le fichier local a changé depuis la préparation".into())}
+            if crate::platform::local_reparse_point(&m)||!m.is_file()||m.len()!=p.size{return Err("Le fichier local a changé depuis la préparation".into())}
             let mut f=fs::File::open(&p.source).await.map_err(err)?;
             let fm=f.metadata().await.map_err(err)?;
             if !fm.is_file()||fm.len()!=p.size{return Err("Le fichier local a changé".into())}
@@ -104,7 +106,7 @@ async fn copy_file(sftp:&Sftp,dir:Direction,p:&Planned,cancel:&AtomicBool,mut ti
             let m=remote::regular(sftp,&p.source).await?;
             if m.len()!=Some(p.size){return Err("Le fichier distant a changé depuis la préparation".into())}
             let mut rf=sftp.open(&p.source).await.map_err(err)?;
-            let mut f=fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p.dest).await.map_err(err)?;
+            let mut f=crate::platform::private_async_open(&p.dest).await.map_err(err)?;
             loop{
                 check_cancel(cancel)?;
                 let Some(b)=rf.read(CHUNK,BytesMut::new()).await.map_err(err)? else{break;};
@@ -118,7 +120,9 @@ async fn copy_file(sftp:&Sftp,dir:Direction,p:&Planned,cancel:&AtomicBool,mut ti
     Ok(nbytes)
 }
 pub async fn transfer(sftp:&Sftp,direction:Direction,source:&str,dest:&str,cancel:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
-    let src=absolute(source)?;let dst=absolute(dest)?;
+    let remote_absolute=|s:&str|->Result<PathBuf>{if !s.starts_with('/'){return Err("Chemin distant absolu requis".into())}Ok(remote::checked(s)?.to_owned())};
+    let (src,dst)=match direction{Direction::Upload=>(absolute(source)?.to_owned(),remote_absolute(dest)?),Direction::Download=>(remote_absolute(source)?,absolute(dest)?.to_owned())};
+    let (src,dst)=(&*src,&*dst);
     if src.file_name().is_none()||dst.file_name().is_none(){return Err("Sélectionnez un fichier ou un sous-dossier, pas la racine".into())}
     emit(Progress{phase:"planning",current:source.into(),bytes:0,total_bytes:0,done:0,total_items:0});
     let (items,total_bytes)=plan(sftp,direction,src,dst,cancel).await?;
@@ -131,14 +135,14 @@ pub async fn transfer(sftp:&Sftp,direction:Direction,source:&str,dest:&str,cance
             match direction{
                 Direction::Upload=>{
                     // Check again before creating a destination directory.
-                    if !fs::symlink_metadata(&p.source).await.map_err(err)?.is_dir(){return Err(unsupported(&p.source))}
+                    let m=fs::symlink_metadata(&p.source).await.map_err(err)?;if crate::platform::local_reparse_point(&m)||!m.is_dir(){return Err(unsupported(&p.source))}
                     let mut perms=Permissions::new();perms.set_read_by_owner(true).set_write_by_owner(true).set_execute_by_owner(true);
                     sftp.fs().dir_builder().permissions(perms).create(&p.dest).await.map_err(err)
                 }
                 Direction::Download=>{
                     let m=sftp.fs().symlink_metadata(&p.source).await.map_err(err)?;
                     if !m.file_type().is_some_and(|t|t.is_dir()){return Err(unsupported(&p.source))}
-                    fs::DirBuilder::new().mode(0o700).create(&p.dest).await.map_err(err)
+                    crate::platform::private_mkdir(&p.dest).await.map_err(err)
                 }
             }.map(|_|0)
         }else{
@@ -157,7 +161,7 @@ pub async fn transfer(sftp:&Sftp,direction:Direction,source:&str,dest:&str,cance
     Ok(TransferResult{bytes,items:done})
 }
 
-#[cfg(test)]
+#[cfg(all(test,unix))]
 mod tests{
     use super::*;
     use std::process::Stdio;

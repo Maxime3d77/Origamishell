@@ -133,3 +133,8 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Clic droit sur un onglet SSH, y compris inactif : dupliquer ; vérifier l’ouverture d’un nouveau terminal à côté de l’original, des identifiants de session distincts et la conservation de la connexion d’origine.
 - Profil tmux : duplication standard indépendante ; « Ouvrir la même session tmux » conserve le profil tmux.
 - Maj+F10, flèches, Échap, clic extérieur ; vérifier aussi les actions reconnecter/fermer et les menus en écran partagé.
+
+## 0.7.0-alpha / Windows
+- Cible x86_64-pc-windows-msvc : vérifier le cœur Rust et les tests par cargo check --tests ; GitHub Actions exécute les tests Windows et génère le NSIS.
+- Recette sur Windows 10/11 x64 : installation actuelle utilisateur, démarrage puis mise à jour EXE, connexion SSH interactive, hôte connu puis SFTP avec clé/agent, clavier / copier-coller / duplication, coffre et restauration Nextcloud, RDP mstsc par NLA. Tester refus de certificat, fermeture/reconnexion et redirection du presse-papiers.
+- L’installateur est non signé. Pas encore de validation d’une session réelle sur Windows dans cet environnement Linux.

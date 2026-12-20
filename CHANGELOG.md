@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0-alpha
+- Première cible Windows x64, installateur NSIS utilisateur et icône ICO.
+- Terminal PowerShell/ConPTY, OpenSSH interactif, SFTP par clé locale/agent, RDP natif externe.
+- Trousseau Windows, sauvegardes portables, démarrage automatique utilisateur, choix de mise à jour EXE avec vérification SHA-256.
+- Limites Windows explicites : authentification coffre non automatique, RDP intégré indisponible, validation réelle à effectuer sur Windows.
+- Les paquets Linux DEB et AppImage restent disponibles.
+
 ## 0.6.1-alpha
 - Menu contextuel des onglets : duplication d’une connexion SSH dans un nouveau terminal, rattachement explicite au même tmux, reconnexion et fermeture. Accessible au clavier.
 
