@@ -15,8 +15,19 @@ fn save_config(state: State<AppState>, config: Config) -> Result<(), String> {
     origamishell_core::save_config(&state.config_path, &config)
 }
 #[tauri::command]
-fn session_open(state: State<AppState>, request: SessionRequest, output: Channel<TerminalEvent>) -> Result<(), String> {
-    state.sessions.open(request, move |event| { let _ = output.send(event); })
+async fn session_open(state: State<'_, AppState>, request: SessionRequest, output: Channel<TerminalEvent>) -> Result<(), String> {
+    let vault = state.vault.clone();
+    let sessions = state.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let credential = if matches!(request.mode, origamishell_core::Mode::Local) || request.manual_auth { None } else {
+            let host = request.host.as_ref().ok_or("Connexion manquante")?;
+            host.validate()?;
+            if host.credential_id.is_empty() { None } else {
+                Some(vault.lock().map_err(|e| e.to_string())?.ssh_credential(&host.credential_id, &host.username)?)
+            }
+        };
+        sessions.open_with_credential(request, credential, move |event| { let _ = output.send(event); })
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn session_write(state: State<'_, AppState>, id: String, data: String) -> Result<(), String> {
@@ -162,6 +173,7 @@ async fn update_open_deb(tag:String,path:String)->Result<(),String>{
     tauri::async_runtime::spawn_blocking(move||updates::open_deb(&tag,std::path::Path::new(&path))).await.map_err(|e|e.to_string())?
 }
 fn main() {
+    if let Some(code) = origamishell_core::auth::askpass_exit_code() { std::process::exit(code); }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

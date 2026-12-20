@@ -47,3 +47,12 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - JavaScript : 9 tests réussis, build Vite réussi.
 - Test navigateur API Tauri simulée : recherche d'un serveur par IP, indicateur de mise à jour, accès direct à l'onglet, démarrage automatique, confirmation, progression et annonce du redémarrage différé.
 - Les captures et la release 0.4.4 affichée dans le test sont simulées ; le téléchargement et l'installation complets entre deux versions réelles, le gestionnaire de paquets natif et la recette sur Linux restent à valider.
+
+
+## 0.4.4
+
+- JavaScript : 9 tests réussis, build Vite réussi.
+- Test navigateur avec API Tauri simulée : coffre verrouillé, déverrouillage depuis la fiche, filtrage des comptes, remplissage automatique de l'utilisateur, persistance de la référence seule, modification de la fiche verrouillée et lancement SSH après déverrouillage.
+- Rust : compilation du cœur réussie, 10 tests exécutés avec succès, dont validation de l'association et refus d'un utilisateur différent, d'une référence manquante ou d'un coffre verrouillé.
+- Deux nouveaux tests (courtier askpass à usage unique et chargement/nettoyage de l'agent SSH isolé) sont exécutés par CI. L'environnement local interdit le bind sur les sockets Unix ; ces deux tests ont été explicitement désactivés lors du passage local via ORIGAMISHELL_SKIP_SOCKET_TESTS.
+- Authentification contre un serveur SSH distant, package desktop final et audit de sécurité : à valider. Testez d'abord avec des comptes de recette.

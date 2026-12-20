@@ -22,6 +22,7 @@ pub struct Host {
     #[serde(default)] pub environment: String,
     #[serde(default)] pub favorite: bool,
     #[serde(default)] pub terminal_theme: String,
+    #[serde(default)] pub credential_id: String,
 }
 impl Host {
     pub fn validate(&self) -> Result<()> {
@@ -35,6 +36,7 @@ impl Host {
             return Err("Utilisateur SSH invalide".into());
         }
         if self.port == 0 { return Err("Port invalide".into()); }
+        if self.credential_id.len()>100 || self.credential_id.chars().any(|c| c.is_control()) || (!self.credential_id.is_empty() && !self.identity.is_empty()) { return Err("Association au coffre invalide".into()); }
         if self.identity.chars().any(|c| c.is_control()) { return Err("Chemin de clé invalide".into()); }
         // Cosmetic only; unknown identifiers fall back to the global theme.
         if self.terminal_theme.len()>64 || !self.terminal_theme.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c)) { return Err("Thème du terminal invalide".into()); }
@@ -102,14 +104,14 @@ pub fn save_config(path: &Path, config: &Config) -> Result<()> {
 #[serde(rename_all = "lowercase")]
 pub enum Mode { Ssh, Sftp, Local }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16 }
+pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool }
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TerminalEvent { Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
 fn dimensions(rows: u16, cols: u16) -> PtySize {
     PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(2, 1000), pixel_width: 0, pixel_height: 0 }
 }
-fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>) -> Result<CommandBuilder> {
+fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: Option<&auth::PreparedAuth>) -> Result<CommandBuilder> {
     let mut cmd = match req.mode {
         Mode::Local => CommandBuilder::new_default_prog(),
         Mode::Ssh | Mode::Sftp => {
@@ -126,7 +128,8 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>) -> Resu
                 }
             }
             c.arg(if ssh { "-p" } else { "-P" }); c.arg(host.port.to_string());
-            for opt in ["StrictHostKeyChecking=ask", "ServerAliveInterval=20", "ServerAliveCountMax=3", "ForwardAgent=no", "ForwardX11=no"] {
+            if let Some(auth) = auth { auth.configure(&mut c); if !ssh { c.arg("-o"); c.arg("ControlMaster=no"); c.arg("-o"); c.arg("ControlPath=none"); } } else { c.arg("-o"); c.arg("StrictHostKeyChecking=ask"); }
+            for opt in ["ServerAliveInterval=20", "ServerAliveCountMax=3", "ForwardAgent=no", "ForwardX11=no"] {
                 c.arg("-o"); c.arg(opt);
             }
             if !host.identity.is_empty() { c.arg("-i"); c.arg(&host.identity); }
@@ -148,18 +151,29 @@ struct Session {
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     remote: Option<Arc<remote::RemoteControl>>,
+    _auth: Option<auth::PreparedAuth>,
 }
 #[derive(Clone, Default)]
 pub struct Sessions { inner: Arc<Mutex<HashMap<String, Arc<Session>>>> }
 impl Sessions {
     pub fn open(&self, req: SessionRequest, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
+        self.open_with_credential(req, None, sink)
+    }
+    pub fn open_with_credential(&self, req: SessionRequest, credential: Option<auth::Credential>, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
+        let prepared = if matches!(req.mode, Mode::Local) { None } else {
+            let host = req.host.as_ref().ok_or("Connexion manquante")?;
+            host.validate()?;
+            if !req.manual_auth && !host.credential_id.is_empty() {
+                Some(auth::PreparedAuth::prepare(host, credential.ok_or("Compte du coffre indisponible")?)?)
+            } else { None }
+        };
         if req.id.is_empty() || req.id.len() > 100 { return Err("Session invalide".into()); }
         let mut sessions = self.inner.lock().map_err(err)?;
         if sessions.contains_key(&req.id) { return Err("Session déjà ouverte".into()); }
         let remote = if matches!(req.mode, Mode::Ssh) {
             Some(Arc::new(remote::RemoteControl::new(req.host.clone().ok_or("Connexion manquante")?)?))
         } else { None };
-        let cmd = command(&req, remote.as_deref())?;
+        let cmd = command(&req, remote.as_deref(), prepared.as_ref())?;
         let pair = native_pty_system().openpty(dimensions(req.rows, req.cols)).map_err(err)?;
         let mut reader = pair.master.try_clone_reader().map_err(err)?;
         let writer = pair.master.take_writer().map_err(err)?;
@@ -167,7 +181,7 @@ impl Sessions {
         let killer = child.clone_killer();
         drop(pair.slave);
         sessions.insert(req.id.clone(), Arc::new(Session {
-            master: Mutex::new(pair.master), writer: Mutex::new(writer), killer: Mutex::new(killer), remote,
+            master: Mutex::new(pair.master), writer: Mutex::new(writer), killer: Mutex::new(killer), remote, _auth: prepared,
         }));
         let weak = Arc::downgrade(&self.inner);
         let id = req.id;
@@ -221,7 +235,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into() }
     }
     #[test] fn validate_host() {
         let mut h = host(); assert!(h.validate().is_ok());
@@ -231,7 +245,7 @@ mod tests {
     }
     #[test] fn config_roundtrip_permissions() {
         let path = std::env::temp_dir().join(format!("origamishell-test-{}", std::process::id())).join("config.json");
-        let mut config = Config::default(); let mut profile=host(); profile.terminal_theme="graphite".into(); config.hosts.push(profile);
+        let mut config = Config::default(); let mut profile=host(); profile.terminal_theme="graphite".into(); profile.credential_id="test-id".into(); config.hosts.push(profile);
         save_config(&path, &config).unwrap();
         assert_eq!(load_config(&path).unwrap().hosts, config.hosts);
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
@@ -240,7 +254,7 @@ mod tests {
     #[test] fn terminal_local() {
         let sessions = Sessions::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80 }, move |e| { let _ = tx.send(e); }).unwrap();
+        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80, manual_auth:false }, move |e| { let _ = tx.send(e); }).unwrap();
         sessions.write("pty-test", "printf 'ORIGAMI_%s\\n' PTY_OK\nexit\n").unwrap();
         let mut output = Vec::new();
         loop {
@@ -262,3 +276,5 @@ pub mod transfer;
 
 pub mod desktop;
 pub mod updates;
+
+pub mod auth;

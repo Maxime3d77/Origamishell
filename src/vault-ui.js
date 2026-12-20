@@ -17,7 +17,7 @@ export function mountVault({isDesktop,notify,activeTab}) {
         <input type="hidden" id="vault-entry-id">
         <label>Nom<input id="vault-entry-label" required maxlength="200" placeholder="Compte serveur"></label>
         <label>Utilisateur (facultatif)<input id="vault-entry-username" maxlength="200"></label>
-        <label>Type<select id="vault-entry-kind"><option value="password">Mot de passe</option><option value="ssh-key">Clé SSH privée (stockage)</option><option value="note">Note protégée</option></select></label>
+        <label>Type<select id="vault-entry-kind"><option value="password">Mot de passe</option><option value="ssh-key">Clé SSH privée</option><option value="note">Note protégée</option></select></label>
         <label id="vault-entry-value-label">Contenu<input type="password" id="vault-entry-password" autocomplete="off"><textarea id="vault-entry-value" rows="4" autocomplete="off" spellcheck="false" hidden></textarea><small>Les mots de passe restent masqués. Les clés SSH et notes sont visibles pendant la saisie.</small></label>
         <div class="vault-toolbar"><button class="secondary-btn" type="button" id="vault-entry-cancel">Annuler</button><button class="primary-btn" type="submit">Enregistrer</button></div>
       </form>
@@ -25,12 +25,12 @@ export function mountVault({isDesktop,notify,activeTab}) {
         <label>Secret révélé temporairement<textarea id="vault-revealed" readonly rows="4" spellcheck="false"></textarea></label>
         <div class="vault-toolbar"><button class="secondary-btn" id="vault-hide">Masquer</button></div>
       </section>
-      <p class="vault-hint">Verrouillage automatique après cinq minutes sans utilisation du coffre. Une clé stockée ici n’est pas encore utilisable directement par OpenSSH.</p>
+      <p class="vault-hint">Verrouillage automatique après cinq minutes sans utilisation du coffre. Les comptes peuvent être associés aux connexions SSH. Les clés privées protégées par phrase secrète nécessitent encore le mode manuel.</p>
     </section>
     <p id="vault-error" class="form-error" role="alert"></p>
   </div>`;
   document.body.append(d);
-  const $=s=>d.querySelector(s);let status={exists:false,unlocked:false},busy=false,hideTimer=null;
+  const $=s=>d.querySelector(s);let status={exists:false,unlocked:false},busy=false,hideTimer=null,unlockWait=null;
   const showError=e=>{$('#vault-error').textContent=String(e);};
   function clearReveal(){clearTimeout(hideTimer);$('#vault-revealed').value='';$('#vault-reveal-section').hidden=true;}
   function entryKind(){const isPassword=$('#vault-entry-kind').value==='password';$('#vault-entry-password').hidden=!isPassword;$('#vault-entry-password').required=isPassword;$('#vault-entry-value').hidden=isPassword;$('#vault-entry-value').required=!isPassword;}
@@ -71,13 +71,13 @@ export function mountVault({isDesktop,notify,activeTab}) {
     }
   }
   $('#vault-close').onclick=()=>d.close();
-  d.addEventListener('close',clearSensitive);
+  d.addEventListener('close',()=>{clearSensitive();if(unlockWait){const resolve=unlockWait;unlockWait=null;resolve(status.unlocked);}});
   $('#vault-auth-form').onsubmit=e=>{e.preventDefault();operation(async()=>{
     let password=$('#vault-master').value;
     if(!status.exists&&password!==$('#vault-confirm').value){clearSensitive();throw new Error('Les mots de passe ne correspondent pas.');}
     $('#vault-master').value='';$('#vault-confirm').value='';
     try{await invoke(status.exists?'vault_unlock':'vault_create',{password});}finally{password='';}
-    await refresh();notify('Coffre déverrouillé.');
+    await refresh();notify('Coffre déverrouillé.');if(unlockWait&&status.unlocked)d.close();
   });};
   $('#vault-lock').onclick=()=>operation(async()=>{await invoke('vault_lock');await refresh();notify('Coffre verrouillé.');});
   $('#vault-add').onclick=()=>{clearReveal();clearEditor();$('#vault-entry-kind').value='password';entryKind();$('#vault-entry-form').hidden=false;$('#vault-entry-label').focus();};
@@ -88,5 +88,14 @@ export function mountVault({isDesktop,notify,activeTab}) {
     clearEditor();await list();notify('Secret chiffré et enregistré.');
   });};
   setInterval(async()=>{if(!d.open||busy||!isDesktop)return;try{const next=await invoke('vault_status');if(next.unlocked!==status.unlocked){status=next;renderStatus();if(status.unlocked)await list();}}catch{}},5000);
-  return {open:async()=>{clearSensitive();$('#vault-error').textContent='';d.showModal();try{await refresh();}catch(e){showError(e);}}};
+  async function open(){if(d.open)return;clearSensitive();$('#vault-error').textContent='';d.showModal();try{await refresh();}catch(e){showError(e);}}
+  let pending=null;
+  async function ensureUnlocked(){
+    if(!isDesktop)return false;
+    if((await invoke('vault_status')).unlocked)return true;
+    if(pending)return pending;
+    pending=new Promise(resolve=>{unlockWait=resolve;open().then(()=>{if(status.unlocked&&d.open)d.close();});});
+    try{return await pending;}finally{pending=null;}
+  }
+  return {open,ensureUnlocked};
 }

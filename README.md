@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.3-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.4-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,12 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.4-alpha — comptes du coffre
+- Sélection d'un compte dans les fiches SSH/SFTP, remplissage automatique de son utilisateur et association persistante par identifiant, sans secret dans la configuration.
+- Déverrouillage du coffre à la demande. Les mots de passe utilisent le canal askpass local à usage unique d'OpenSSH ; les clés privées utilisables sans phrase secrète utilisent un agent SSH isolé et temporaire.
+- Pour un serveur inconnu, vérifiez l'empreinte en connexion manuelle (bouton cadenas dans la barre du terminal), puis reconnectez-vous avec le coffre. Les mots de passe liés exigent une clé d'hôte déjà connue et n'utilisent pas la configuration SSH personnalisée ; le mode manuel conserve celle-ci.
+- Les clés protégées par phrase secrète et les méthodes clavier-interactives ne sont pas encore prises en charge par l'association automatique. Utilisez le mode manuel.
 
 ## Nouveautés 0.4.3-alpha — démarrage et mises à jour
 
@@ -97,7 +103,7 @@ L'explorateur, l'éditeur et les outils distants nécessitent une session SSH ou
 
 ## Nouveautés 0.2.0-alpha
 
-- Coffre-fort local : mots de passe, clés SSH privées (stockage uniquement) et notes.
+- Coffre-fort local : mots de passe, clés SSH privées et notes.
 - Mot de passe maître (12 caractères minimum), Argon2id (64 MiB, 3 itérations, 1 voie), XChaCha20-Poly1305, sel et nonce aléatoires.
 - Verrouillage manuel et automatique après cinq minutes sans utilisation.
 - Révélation volontaire et temporaire ; insertion manuelle du mot de passe dans une session SSH en cours, sans retour à la ligne.
@@ -105,7 +111,7 @@ L'explorateur, l'éditeur et les outils distants nécessitent une session SSH ou
 
 Dans l'application, ouvrez le bouton **Coffre-fort**, créez votre phrase secrète et ajoutez vos entrées. Conservez une copie sécurisée de la phrase secrète : elle ne peut pas être récupérée. Le fichier chiffré peut être sauvegardé lorsque le coffre est verrouillé et OrigamiShell fermé. Ne faites pas de synchronisation concurrente du fichier actif et ne lancez pas plusieurs instances modifiant le coffre simultanément.
 
-**Attention :** l'insertion d'un mot de passe ne reconnaît pas automatiquement les invites. Vérifiez le serveur et son invite avant de l'utiliser, pour éviter d'afficher le secret dans le terminal. Cette fonction ne valide pas la commande. L'utilisation directe des clés privées chiffrées par OpenSSH est prévue ultérieurement. Les secrets révélés ou saisis peuvent transiter brièvement dans la mémoire de l'interface ; le coffre n'a pas encore fait l'objet d'un audit de sécurité. Utilisez des secrets de test jusqu'à validation complète.
+**Attention :** l'insertion d'un mot de passe ne reconnaît pas automatiquement les invites. Vérifiez le serveur et son invite avant de l'utiliser, pour éviter d'afficher le secret dans le terminal. Cette fonction ne valide pas la commande. L'association automatique des clés protégées par phrase secrète est prévue ultérieurement. Les secrets révélés ou saisis peuvent transiter brièvement dans la mémoire de l'interface ; le coffre n'a pas encore fait l'objet d'un audit de sécurité. Utilisez des secrets de test jusqu'à validation complète.
 
 ## Compiler sur Debian 12/13, Ubuntu 22.04/24.04 ou Mint compatible
 
@@ -170,7 +176,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 
 ## Sécurité / limites de l'alpha
 
-- Le coffre-fort chiffré local est disponible. L'intégration des clés privées à OpenSSH, la synchronisation Nextcloud et les signatures indépendantes des mises à jour restent **non implémentées** dans cette version.
+- Le coffre-fort chiffré local est disponible. La prise en charge des clés protégées par phrase secrète, la synchronisation Nextcloud et les signatures indépendantes des mises à jour restent **non implémentées** dans cette version.
 - OpenSSH utilise les réglages utilisateur et son fichier known_hosts. La vérification des empreintes est imposée en mode interactif ; vérifier l'empreinte auprès de l'administrateur avant d'accepter un serveur.
 - Les données reçues sont affichées par xterm.js et ne sont jamais interprétées comme du HTML.
 - Aucun historique de saisie n'est enregistré par OrigamiShell ; le shell distant peut enregistrer son propre historique.
@@ -184,7 +190,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 - 0.3 : SFTP graphique, édition distante, supervision, multiserveur, couleur intelligente.
 - 0.4 : gestionnaire de fichiers à deux panneaux, transferts d'arborescences, file et progression.
 - 0.5 : synchronisation Nextcloud/WebDAV chiffrée, gestion des conflits et import/export.
-- 0.6 : intégration directe des clés privées du coffre, bastions et tunnels, commandes enregistrées.
+- 0.6 : clés protégées par phrase secrète, bastions et tunnels, commandes enregistrées.
 - 0.9 : signature indépendante des mises à jour GitHub, tests multi-distributions, version anglaise.
 
 ## Licence

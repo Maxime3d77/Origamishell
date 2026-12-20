@@ -121,6 +121,15 @@ impl Vault {
     pub fn password(&mut self,id:&str)->Result<Zeroizing<String>>{
         self.access()?.records.iter().find(|r|r.id==id&&r.kind=="password").map(|r|Zeroizing::new(r.value.clone())).ok_or("Mot de passe introuvable".into())
     }
+    pub fn ssh_credential(&mut self,id:&str,username:&str)->Result<crate::auth::Credential>{
+        let record=self.access()?.records.iter().find(|r|r.id==id).ok_or("Compte du coffre introuvable : modifiez la connexion")?;
+        if !record.username.is_empty() && record.username!=username {return Err("L’utilisateur SSH ne correspond pas au compte du coffre".into())}
+        match record.kind.as_str(){
+            "password"=>Ok(crate::auth::Credential::Password(Zeroizing::new(record.value.clone()))),
+            "ssh-key"=>Ok(crate::auth::Credential::Key(Zeroizing::new(record.value.clone()))),
+            _=>Err("Ce secret n’est pas un compte SSH".into())
+        }
+    }
     fn commit(path:&Path,data:&mut Unlocked)->Result<()>{
         if read_checked(path)?!=data.revision{return Err("Coffre modifié par un autre processus : verrouillez puis rechargez-le".into())}
         let bytes=encode_vault(&data.key,&data.salt,&data.records)?;
@@ -151,8 +160,11 @@ mod tests{
         v.create("phrase secrète très longue".into()).unwrap();
         v.put(Secret{id:"1".into(),label:"prod".into(),username:"root".into(),kind:"password".into(),value:"secret-test-123".into()}).unwrap();
         assert_eq!(v.password("1").unwrap().as_str(),"secret-test-123");
+        assert!(matches!(v.ssh_credential("1","root").unwrap(),crate::auth::Credential::Password(_)));
+        assert!(v.ssh_credential("1","other").is_err());
+        assert!(v.ssh_credential("missing","root").is_err());
         let raw=fs::read(&path).unwrap();assert!(!String::from_utf8_lossy(&raw).contains("secret-test-123"));assert_eq!(fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);
-        v.lock();assert!(v.list().is_err());assert!(v.unlock("wrong".into()).is_err());
+        v.lock();assert!(v.list().is_err());assert!(v.ssh_credential("1","root").is_err());assert!(v.unlock("wrong".into()).is_err());
         v.unlock("phrase secrète très longue".into()).unwrap();assert_eq!(v.reveal("1").unwrap(),"secret-test-123");
         v.remove("1").unwrap();assert!(v.list().unwrap().is_empty());v.lock();
         let mut env:Envelope=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();let mut ct=STANDARD.decode(&env.ciphertext).unwrap();ct[0]^=1;env.ciphertext=STANDARD.encode(ct);fs::write(&path,serde_json::to_vec(&env).unwrap()).unwrap();

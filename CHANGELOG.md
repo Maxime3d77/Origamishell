@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4-alpha
+
+- Sélection du compte du coffre dans les fiches de connexion SSH/SFTP et remplissage de l'utilisateur.
+- Association persistante sans secret, déverrouillage à la demande et authentification native par mot de passe ou clé privée sans phrase secrète.
+- Connexion manuelle ponctuelle pour vérifier une empreinte inconnue ou utiliser une autre méthode SSH.
+- Le coffre ne fournit aucun mot de passe à une invite arbitraire du terminal.
+
 ## 0.4.3-alpha
 
 - Démarrage automatique XDG facultatif, depuis les préférences.
