@@ -12,7 +12,13 @@ use std::{
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-pub enum Credential { Password(Zeroizing<String>), Key(Zeroizing<String>) }
+pub enum Credential { Password(Zeroizing<String>), Key(Zeroizing<String>), ProtectedKey(Zeroizing<String>, Zeroizing<String>) }
+fn decrypt_openssh_key(key: &str, phrase: &str) -> Result<Zeroizing<String>> {
+    let parsed=ssh_key::PrivateKey::from_openssh(key).map_err(|_|"Format OpenSSH attendu pour une clé protégée ; utilisez le mode manuel pour un ancien format PEM.")?;
+    if !parsed.is_encrypted() { return Ok(Zeroizing::new(key.to_owned())); }
+    let clear=parsed.decrypt(phrase.as_bytes()).map_err(|_|"Phrase secrète SSH incorrecte ou format non pris en charge.")?;
+    clear.to_openssh(ssh_key::LineEnding::LF).map_err(|_|"Impossible de charger la clé SSH déchiffrée".into())
+}
 const SOCKET_ENV: &str = "ORIGAMISHELL_ASKPASS_SOCKET";
 const TOKEN_ENV: &str = "ORIGAMISHELL_ASKPASS_TOKEN";
 const TIMEOUT: Duration = Duration::from_secs(90);
@@ -36,6 +42,10 @@ fn line(reader: &mut impl BufRead, limit: u64) -> std::io::Result<String> {
 impl PreparedAuth {
     pub(crate) fn prepare(host: &Host, credential: Credential) -> Result<Self> {
         match credential {
+            Credential::ProtectedKey(key, phrase) => {
+                let clear=decrypt_openssh_key(&key,&phrase)?;
+                Self::prepare(host,Credential::Key(clear))
+            }
             Credential::Password(password) => {
                 if password.is_empty() || password.chars().any(|c| c.is_control()) {
                     return Err("Mot de passe incompatible avec OpenSSH".into());
@@ -105,7 +115,7 @@ impl PreparedAuth {
                 loop {
                     match add.try_wait() {
                         Ok(Some(status)) if status.success() => break,
-                        Ok(Some(_)) => return Err("Clé SSH invalide ou protégée par une phrase secrète. Utilisez le mode manuel pour cette clé.".into()),
+                        Ok(Some(_)) => return Err("Clé SSH invalide ou protégée : renseignez sa phrase secrète dans le coffre, ou utilisez le mode manuel.".into()),
                         Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
                         _ => { let _ = add.kill(); let _ = add.wait(); return Err("Chargement de la clé SSH interrompu".into()); }
                     }
@@ -178,6 +188,17 @@ pub fn askpass_exit_code() -> Option<i32> {
 mod tests {
     use super::*;
     #[test]
+    fn encrypted_openssh_key_roundtrip() {
+        let dir=private_dir().unwrap();
+        let file=dir.path().join("protected-key");
+        assert!(Command::new("/usr/bin/ssh-keygen").args(["-q","-t","ed25519","-N","test phrase!", "-f"]).arg(&file).status().unwrap().success());
+        let key=Zeroizing::new(std::fs::read_to_string(file).unwrap());
+        assert!(decrypt_openssh_key(&key,"incorrect").is_err());
+        let clear=decrypt_openssh_key(&key,"test phrase!").unwrap();
+        let parsed=ssh_key::PrivateKey::from_openssh(clear.as_str()).unwrap();
+        assert!(!parsed.is_encrypted());
+    }
+    #[test]
     fn isolated_key_agent_loads_and_cleans_up() {
         if std::env::var_os("ORIGAMISHELL_SKIP_SOCKET_TESTS").is_some() { return; }
         let dir = private_dir().unwrap();
@@ -185,7 +206,7 @@ mod tests {
         assert!(Command::new("/usr/bin/ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&file).status().unwrap().success());
         let key = Zeroizing::new(std::fs::read_to_string(&file).unwrap());
         std::fs::remove_file(&file).unwrap();
-        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into(), protocol: "ssh".into(), rdp: crate::rdp::RdpOptions::default() };
+        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into(), protocol: "ssh".into(), rdp: crate::rdp::RdpOptions::default(), icon: String::new(), tmux: false };
         let auth = PreparedAuth::prepare(&host, Credential::Key(key)).unwrap();
         let PreparedAuth::Key { socket, .. } = &auth else { panic!() };
         let path = socket.clone();
@@ -198,7 +219,7 @@ mod tests {
     fn passwords_only_for_exact_prompt_and_once() {
         // Restricted development sandboxes may forbid Unix socket bind. CI executes this test.
         if std::env::var_os("ORIGAMISHELL_SKIP_SOCKET_TESTS").is_some() { return; }
-        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into(), protocol: "ssh".into(), rdp: crate::rdp::RdpOptions::default() };
+        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into(), protocol: "ssh".into(), rdp: crate::rdp::RdpOptions::default(), icon: String::new(), tmux: false };
         let auth = PreparedAuth::prepare(&host, Credential::Password(Zeroizing::new("test-password".into()))).unwrap();
         let PreparedAuth::Password { socket, token, .. } = &auth else { panic!() };
         assert!(request_password(socket, token, "other@example.org's password:").is_err());

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0-alpha
+- SSH : snippets, sessions persistantes tmux et passphrase facultative des clés OpenSSH dans le coffre.
+- Interface : Ctrl+K, onglets réorganisables, panneaux redimensionnables, dossiers imbriqués, mode compact, icônes de profil et thèmes personnalisés.
+- RDP : intégration native expérimentale X11/XWayland et fenêtre séparée, bascule par reconnexion. Wayland natif conserve le mode séparé.
+
 ## 0.5.3-alpha
 - RDP : logo OrigamiShell dans la fenêtre native FreeRDP (X11/XWayland), classe de fenêtre cohérente pour faciliter le regroupement dans le dock.
 - Identification du processus de chaque session avant application du logo ; aucun changement des réglages de connexion, du coffre ou des certificats.

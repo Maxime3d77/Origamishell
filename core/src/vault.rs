@@ -17,10 +17,11 @@ const MAX_FILE: u64 = 16 * 1024 * 1024;
 struct Envelope { version: u8, salt: String, nonce: String, ciphertext: String }
 #[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Secret {
-    pub id: String, pub label: String, pub username: String, pub kind: String, pub value: String
+    pub id: String, pub label: String, pub username: String, pub kind: String, pub value: String,
+    #[serde(default,skip_serializing_if="String::is_empty")] pub passphrase: String,
 }
 #[derive(Serialize)]
-pub struct SecretInfo { pub id: String, pub label: String, pub username: String, pub kind: String }
+pub struct SecretInfo { pub id: String, pub label: String, pub username: String, pub kind: String, pub has_passphrase: bool }
 #[derive(Serialize)]
 pub struct VaultStatus { pub exists: bool, pub unlocked: bool, pub idle_minutes: u16, pub remembered:bool, pub keyring_available:bool }
 struct Unlocked {
@@ -94,6 +95,7 @@ fn validate(entry:&Secret)->Result<()>{
     if entry.id.is_empty() || entry.id.len()>100 || entry.label.trim().is_empty() || entry.label.len()>200 || entry.username.len()>200 || entry.value.is_empty() || entry.value.len()>1024*1024 || !matches!(entry.kind.as_str(),"password"|"ssh-key"|"note"|"nextcloud"){
         return Err("Entrée de coffre invalide".into());
     }
+    if (!entry.passphrase.is_empty() && entry.kind!="ssh-key") || entry.passphrase.len()>4096 || entry.passphrase.contains('\0') {return Err("Phrase secrète de clé invalide".into())}
     if entry.kind=="password" && entry.value.chars().any(|c|c.is_control()){return Err("Caractères de contrôle interdits dans un mot de passe à insérer".into())}
     Ok(())
 }
@@ -182,9 +184,10 @@ impl Vault {
         data.at=Instant::now();Ok(data)
     }
     pub fn list(&mut self)->Result<Vec<SecretInfo>>{
-        Ok(self.access()?.records.iter().filter(|r|r.kind!="nextcloud").map(|r|SecretInfo{id:r.id.clone(),label:r.label.clone(),username:r.username.clone(),kind:r.kind.clone()}).collect())
+        Ok(self.access()?.records.iter().filter(|r|r.kind!="nextcloud").map(|r|SecretInfo{id:r.id.clone(),label:r.label.clone(),username:r.username.clone(),kind:r.kind.clone(),has_passphrase:!r.passphrase.is_empty()}).collect())
     }
     pub fn reveal(&mut self,id:&str)->Result<String>{self.access()?.records.iter().find(|r|r.id==id).map(|r|r.value.clone()).ok_or("Entrée introuvable".into())}
+    pub fn key_passphrase(&mut self,id:&str)->Result<String>{self.access()?.records.iter().find(|r|r.id==id&&r.kind=="ssh-key").map(|r|r.passphrase.clone()).ok_or("Clé introuvable".into())}
     pub fn password(&mut self,id:&str)->Result<Zeroizing<String>>{
         self.access()?.records.iter().find(|r|r.id==id&&r.kind=="password").map(|r|Zeroizing::new(r.value.clone())).ok_or("Mot de passe introuvable".into())
     }
@@ -193,6 +196,7 @@ impl Vault {
         if !record.username.is_empty() && record.username!=username {return Err("L’utilisateur SSH ne correspond pas au compte du coffre".into())}
         match record.kind.as_str(){
             "password"=>Ok(crate::auth::Credential::Password(Zeroizing::new(record.value.clone()))),
+            "ssh-key" if !record.passphrase.is_empty()=>Ok(crate::auth::Credential::ProtectedKey(Zeroizing::new(record.value.clone()),Zeroizing::new(record.passphrase.clone()))),
             "ssh-key"=>Ok(crate::auth::Credential::Key(Zeroizing::new(record.value.clone()))),
             _=>Err("Ce secret n’est pas un compte SSH".into())
         }
@@ -241,7 +245,7 @@ impl Vault {
         Ok(Zeroizing::new(data.password.clone()))
     }
     pub fn remember_nextcloud(&mut self,credential:&crate::cloud::SavedCredential)->Result<()> {
-        self.put(Secret{id:"origami-nextcloud-v1".into(),label:"Nextcloud".into(),username:credential.username.clone(),kind:"nextcloud".into(),value:serde_json::to_string(credential).map_err(err)?})
+        self.put(Secret{id:"origami-nextcloud-v1".into(),label:"Nextcloud".into(),username:credential.username.clone(),kind:"nextcloud".into(),value:serde_json::to_string(credential).map_err(err)?,passphrase:String::new()})
     }
     /// Decrypt and validate the snapshot, returning configuration plus the original vault envelope.
     pub fn decode_snapshot(bytes:&[u8],password:String)->Result<(crate::Config,Vec<u8>)> {
@@ -327,6 +331,15 @@ impl Vault {
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn passphrase_is_encrypted_and_legacy_entries_load(){
+        let legacy:Secret=serde_json::from_str(r#"{"id":"old","label":"Legacy","username":"","kind":"ssh-key","value":"key"}"#).unwrap();
+        assert!(legacy.passphrase.is_empty());
+        let secret=Secret{id:"new".into(),label:"Protected".into(),username:"user".into(),kind:"ssh-key".into(),value:"key".into(),passphrase:"unique-phrase-123".into()};
+        let key=[42u8;32];let salt=[21u8;16];let bytes=encode_vault(&key,&salt,&[secret]).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("unique-phrase-123"));
+        let opened=open_vault_with_key(&bytes,Zeroizing::new(key)).unwrap();
+        assert_eq!(opened.records[0].passphrase,"unique-phrase-123");
+    }
     #[test]fn derived_key_opens_authenticated_vault(){
         let key=Zeroizing::new([42u8;32]);
         let salt=[1u8;16];let bytes=encode_vault(&key,&salt,&[]).unwrap();
@@ -379,7 +392,7 @@ mod tests{
         let folder=std::env::temp_dir().join(format!("origami-vault-{}",std::process::id()));let path=folder.join("vault.json");
         let mut v=Vault::new(path.clone());
         v.create("phrase secrète très longue".into()).unwrap();
-        v.put(Secret{id:"1".into(),label:"prod".into(),username:"root".into(),kind:"password".into(),value:"secret-test-123".into()}).unwrap();
+        v.put(Secret{id:"1".into(),label:"prod".into(),username:"root".into(),kind:"password".into(),value:"secret-test-123".into(),passphrase:String::new()}).unwrap();
         assert_eq!(v.password("1").unwrap().as_str(),"secret-test-123");
         assert!(matches!(v.ssh_credential("1","root").unwrap(),crate::auth::Credential::Password(_)));
         assert!(v.ssh_credential("1","other").is_err());

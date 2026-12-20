@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.5.3-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.6.0-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,16 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.6.0-alpha — espace de travail et SSH
+
+- Palette Ctrl+K : recherche de serveurs, outils et snippets ; navigation au clavier.
+- Bibliothèque de snippets SSH, exécution explicite sur une session authentifiée, résultat et code de sortie. Les commandes sont enregistrées dans la configuration (ne jamais y placer de secrets).
+- Option tmux par profil SSH : retrouve une session nommée stable si tmux est installé sur le serveur. Ctrl+B puis D détache le client ; fermer l’onglet ne tue pas la session distante. Sans tmux, retour au shell classique.
+- Clés privées au format OpenSSH chiffrées : phrase secrète facultative stockée dans le coffre, déchiffrement en mémoire puis chargement dans l’agent SSH privé. Pour les anciens formats PEM protégés, utiliser le mode manuel.
+- Onglets réorganisables par glisser-déposer ou Alt+flèches, liste de connexions et écran partagé redimensionnables, sous-dossiers avec `/` dans le nom du groupe, mode compact et pictogrammes/badges d’OS personnalisables.
+- Créateur de thèmes : fond, texte, accent et les 16 couleurs ANSI ; thèmes personnels persistants et utilisables sur chaque profil.
+- RDP : mode intégré **expérimental X11/XWayland** via une zone native FreeRDP ; choix par profil et bascule fenêtre/onglet par reconnexion. Le plein écran et multi-écrans restent propres au mode fenêtre séparée. Wayland natif : utiliser le mode fenêtre séparée. La recette graphique sur FreeRDP 2/3 reste indispensable.
 
 ## Nouveautés 0.5.3-alpha — identité visuelle RDP
 

@@ -36,7 +36,7 @@ async fn session_open(state: State<'_, AppState>, request: SessionRequest, outpu
 #[tauri::command]
 fn rdp_engine() -> Option<String> { rdp::engine_info() }
 #[tauri::command]
-async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: String, output: Channel<rdp::RdpEvent>) -> Result<(), String> {
+async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: String, viewport: Option<origamishell_core::rdp_embed::Viewport>, output: Channel<rdp::RdpEvent>) -> Result<(), String> {
     let sessions = state.rdp.clone();
     let vault = state.vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -46,9 +46,11 @@ async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: 
         let secret = if host.credential_id.is_empty() { manual } else {
             vault.lock().map_err(|e| e.to_string())?.rdp_password(&host.credential_id, &host.username)?
         };
-        sessions.open(id, host, secret, move |event| { let _ = output.send(event); })
+        sessions.open(id, host, secret, viewport, move |event| { let _ = output.send(event); })
     }).await.map_err(|e| e.to_string())?
 }
+#[tauri::command]
+async fn rdp_viewport(state: State<'_,AppState>, id:String, rect:origamishell_core::rdp_embed::Viewport)->Result<(),String>{let sessions=state.rdp.clone();tauri::async_runtime::spawn_blocking(move||sessions.viewport(&id,rect)).await.map_err(|e|e.to_string())?}
 #[tauri::command]
 fn rdp_close(state: State<AppState>, id: String) -> Result<(), String> { state.rdp.close(&id) }
 #[tauri::command]
@@ -90,6 +92,8 @@ fn vault_put(state: State<AppState>, entry: Secret) -> Result<(),String> { state
 fn vault_remove(state: State<AppState>, id: String) -> Result<(),String> { state.vault.lock().map_err(|e|e.to_string())?.remove(&id) }
 #[tauri::command]
 fn vault_reveal(state: State<AppState>, id: String) -> Result<String,String> { state.vault.lock().map_err(|e|e.to_string())?.reveal(&id) }
+#[tauri::command]
+fn vault_key_passphrase(state: State<AppState>, id: String) -> Result<String,String> {state.vault.lock().map_err(|e|e.to_string())?.key_passphrase(&id)}
 #[tauri::command]
 async fn vault_insert_password(state: State<'_, AppState>, id: String, session_id: String) -> Result<(),String> {
     let password=state.vault.lock().map_err(|e|e.to_string())?.password(&id)?;
@@ -396,7 +400,7 @@ fn main() {
             app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), rdp: rdp::RdpSessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, rdp_engine, rdp_open, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, rdp_engine, rdp_open, rdp_viewport, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){

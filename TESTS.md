@@ -121,3 +121,10 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Ouvrir une session RDP sous KDE ou GNOME X11, puis Wayland/XWayland. Vérifier le logo dans la barre de titre, le sélecteur de fenêtres et la barre des tâches ; le regroupement dépend du gestionnaire de fenêtres.
 - Ouvrir deux sessions RDP simultanées depuis OrigamiShell et une instance FreeRDP indépendante. Seules les fenêtres lancées par OrigamiShell doivent recevoir son logo. Fermer puis reconnecter une session.
 - Tests unitaires : format EWMH ARGB des logos intégrés et filtrage de classe FreeRDP.
+
+## 0.6.0 — recette productivité
+- Créer un snippet sans secret, l’exécuter sur un SSH authentifié, vérifier résultat/code et annulation de confirmation.
+- Créer un profil avec tmux ; détacher Ctrl+B puis D, reconnecter et retrouver le shell. Tester également sur un serveur sans tmux.
+- Créer une clé OpenSSH de recette protégée, associer la phrase secrète ; tester la bonne et une mauvaise phrase, vérifier que ni clé claire ni phrase ne sont écrites sur disque.
+- Tester Ctrl+K, dossiers Production/Linux/Mail, mode compact, changement d’icône, glisser-déposer, Alt+flèches, déplacement des séparateurs, thème personnalisé et persistance après redémarrage.
+- RDP intégré expérimental : tester X11/XWayland, taille et clavier, redimensionnement, changement d’onglet, dialogues modaux, deux sessions, bascule par reconnexion et fenêtre séparée. Sous Wayland natif, vérifier le message de repli.

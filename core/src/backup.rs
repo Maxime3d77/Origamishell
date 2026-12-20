@@ -235,7 +235,7 @@ mod tests{
         ready(&service);service.tick().unwrap();
         assert_eq!(cloud::list_folder_versions(&backups).unwrap().len(),2);
         assert!(backups.join(&first).exists());
-        vault.lock().unwrap().put(crate::vault::Secret{id:"test".into(),label:"Test".into(),username:"demo".into(),kind:"password".into(),value:"example-secret".into()}).unwrap();
+        vault.lock().unwrap().put(crate::vault::Secret{id:"test".into(),label:"Test".into(),username:"demo".into(),kind:"password".into(),value:"example-secret".into(),passphrase:String::new()}).unwrap();
         service.tick().unwrap();ready(&service);service.tick().unwrap();
         assert_eq!(cloud::list_folder_versions(&backups).unwrap().len(),2);
         assert_eq!(service.status().unwrap().removed,1);

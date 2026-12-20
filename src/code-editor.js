@@ -7,7 +7,7 @@ import {HighlightStyle,syntaxHighlighting} from '@codemirror/language';
 import {tags} from '@lezer/highlight';
 import {lineComment,lineUncomment,blockComment,blockUncomment,toggleComment,indentWithTab,undo,redo} from '@codemirror/commands';
 import {languages,detectLanguage,languageExtension} from './editor-language.js';
-import {THEMES,THEME_INFO,resolveTheme} from './model.js';
+import {THEMES,THEME_INFO,resolveTheme,registerCustomThemes} from './model.js';
 import logo from './origami.png';
 export async function mountEditor(){
   const root=document.documentElement,app=document.querySelector('#app'),win=getCurrentWindow();
@@ -15,7 +15,7 @@ export async function mountEditor(){
   app.innerHTML=`<header class="code-editor-head"><img src="${logo}" alt=""><div><h2 id="editor-file">Éditeur distant</h2><p id="editor-path"></p></div><span id="editor-dirty"></span><button class="primary-btn" id="editor-save" disabled>Enregistrer</button><button class="secondary-btn" id="editor-close">Fermer</button></header>
   <div class="code-editor-toolbar"><label>Langage <select id="editor-language"></select></label><div class="editor-tools"><button class="secondary-btn" id="editor-comment" title="Commenter la sélection">Commenter</button><button class="secondary-btn" id="editor-uncomment">Décommenter</button><button class="secondary-btn" id="editor-undo" title="Ctrl+Z">Annuler</button><button class="secondary-btn" id="editor-redo">Rétablir</button><button class="secondary-btn" id="editor-reload">Recharger</button></div></div>
   <div id="code-editor-host" class="code-editor-host"></div><footer class="code-editor-footer"><span id="editor-status" role="status">Chargement du fichier distant…</span><span id="editor-position">UTF-8</span></footer>`;
-  const $=s=>app.querySelector(s),ctx=await invoke('editor_context'),theme=resolveTheme(ctx.theme),t=THEMES[theme],info=THEME_INFO[theme];
+  const $=s=>app.querySelector(s),ctx=await invoke('editor_context');try{registerCustomThemes((await invoke('load_config')).custom_themes);}catch{}const theme=resolveTheme(ctx.theme),t=THEMES[theme],info=THEME_INFO[theme];
   ['bg','surface','surface2','surface3','border','text','muted','accent','accent-deep','accent-ink'].forEach((key,i)=>root.style.setProperty('--'+key,info.ui[i]));
   root.style.colorScheme=info.light?'light':'dark';
   $('#editor-file').textContent=ctx.path.split('/').pop();$('#editor-path').textContent=ctx.path;

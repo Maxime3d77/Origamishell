@@ -30,6 +30,7 @@ pub struct RdpOptions {
     pub wallpaper: bool,
     pub admin_session: bool,
     pub notes: String,
+    pub view_mode: String,
 }
 impl Default for RdpOptions {
     fn default() -> Self {
@@ -38,11 +39,12 @@ impl Default for RdpOptions {
             auto_reconnect: true, certificate: "strict".into(), security: "nla".into(),
             resolution_mode: "custom".into(), color_depth: 0, network: "auto".into(),
             keyboard: "auto".into(), monitors: String::new(), microphone: false,
-            compression: true, wallpaper: false, admin_session: false, notes: String::new() }
+            compression: true, wallpaper: false, admin_session: false, notes: String::new(), view_mode: "separate".into() }
     }
 }
 impl RdpOptions {
     pub fn validate(&self) -> Result<()> {
+        if !matches!(self.view_mode.as_str(),"separate"|"embedded") {return Err("Mode d’affichage RDP invalide".into());}
         if self.domain.len() > 255 || self.domain.chars().any(|c| c.is_control() || c.is_whitespace() || c == '/' || c == '\\') {
             return Err("Domaine RDP invalide".into());
         }
@@ -181,15 +183,22 @@ fn read_diagnostics(mut input: impl Read, diagnostic: Arc<Mutex<Option<(u8, &'st
 
 type ChildHandle = Arc<Mutex<Child>>;
 #[derive(Clone, Default)]
-pub struct RdpSessions { children: Arc<Mutex<HashMap<String, ChildHandle>>> }
+pub struct RdpSessions { children: Arc<Mutex<HashMap<String, ChildHandle>>>, embedded: Arc<Mutex<HashMap<String,crate::rdp_embed::Embedded>>> }
 impl RdpSessions {
-    pub fn open(&self, id: String, host: Host, password: Zeroizing<String>, output: impl Fn(RdpEvent) + Send + 'static) -> Result<()> {
+    pub fn open(&self, id: String, mut host: Host, password: Zeroizing<String>, viewport: Option<crate::rdp_embed::Viewport>, output: impl Fn(RdpEvent) + Send + 'static) -> Result<()> {
         if id.is_empty() || id.len() > 100 { return Err("Identifiant de session invalide".into()); }
         if password.is_empty() || password.len() > 500 || password.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
             return Err("Mot de passe RDP vide ou non compatible avec la saisie sécurisée FreeRDP".into());
         }
         let binary = engine().ok_or("FreeRDP introuvable. Installez freerdp3-x11 (ou freerdp2-x11), ou freerdp sur Arch Linux.")?;
+        let embedded=if host.rdp.view_mode=="embedded"{
+            let rect=viewport.ok_or("Zone RDP intégrée manquante")?;
+            host.rdp.fullscreen=false;host.rdp.multimon=false;host.rdp.monitors.clear();
+            host.rdp.width=rect.width.clamp(640,8192);host.rdp.height=rect.height.clamp(480,8192);
+            Some(crate::rdp_embed::Embedded::new(rect)?)
+        }else{None};
         let mut args = arguments_for(&host, major_version(binary))?;
+        if let Some(ref view)=embedded{args.push(format!("/parent-window:{}",view.id()));args.push("-decorations".into());}
         let class = crate::rdp_branding::application_class();
         if let Some(arg) = args.iter_mut().find(|arg| arg.starts_with("/wm-class:")) { *arg = format!("/wm-class:{class}"); }
         let mut map = self.children.lock().map_err(crate::err)?;
@@ -207,6 +216,7 @@ impl RdpSessions {
         let branding_stop=Arc::new(AtomicBool::new(false));
         crate::rdp_branding::watch(child.id(),class,branding_stop.clone());
         let child = Arc::new(Mutex::new(child));
+        if let Some(view)=embedded{self.embedded.lock().map_err(crate::err)?.insert(id.clone(),view);}
         map.insert(id.clone(), child.clone());
         drop(map);
         let sessions = self.clone();
@@ -218,7 +228,7 @@ impl RdpSessions {
                     result => {
                         branding_stop.store(true,Ordering::Release);
                         if let Ok(mut map) = sessions.children.lock() {
-                            if map.get(&id).is_some_and(|c| Arc::ptr_eq(c, &child)) { map.remove(&id); }
+                            if map.get(&id).is_some_and(|c| Arc::ptr_eq(c, &child)) { map.remove(&id); if let Ok(mut embeds)=sessions.embedded.lock(){embeds.remove(&id);} }
                         }
                         if let Some(reader) = stdout { let _ = reader.join(); }
                         if let Some(reader) = stderr { let _ = reader.join(); }
@@ -231,6 +241,12 @@ impl RdpSessions {
         });
         Ok(())
     }
+    pub fn viewport(&self,id:&str,rect:crate::rdp_embed::Viewport)->Result<()>{
+        let child=self.children.lock().map_err(crate::err)?.get(id).cloned();
+        let pid=child.as_ref().and_then(|c|c.lock().ok().map(|c|c.id()));
+        if let Some(view)=self.embedded.lock().map_err(crate::err)?.get_mut(id){view.update(rect,pid)?;}
+        Ok(())
+    }
     pub fn close(&self, id: &str) -> Result<()> {
         let child = self.children.lock().map_err(crate::err)?.remove(id);
         if let Some(child) = child {
@@ -240,6 +256,7 @@ impl RdpSessions {
                 child.wait().map_err(crate::err)?;
             }
         }
+        self.embedded.lock().map_err(crate::err)?.remove(id);
         Ok(())
     }
     pub fn close_all(&self) {

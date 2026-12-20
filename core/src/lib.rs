@@ -27,6 +27,8 @@ pub struct Host {
     #[serde(default)] pub credential_id: String,
     #[serde(default = "default_protocol")] pub protocol: String,
     #[serde(default)] pub rdp: rdp::RdpOptions,
+    #[serde(default)] pub icon: String,
+    #[serde(default)] pub tmux: bool,
 }
 impl Host {
     pub fn validate(&self) -> Result<()> {
@@ -50,6 +52,7 @@ impl Host {
         if self.identity.chars().any(|c| c.is_control()) { return Err("Chemin de clé invalide".into()); }
         // Cosmetic only; unknown identifiers fall back to the global theme.
         if self.terminal_theme.len()>64 || !self.terminal_theme.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c)) { return Err("Thème du terminal invalide".into()); }
+        if !matches!(self.icon.as_str(), ""|"debian"|"ubuntu"|"linux"|"windows"|"proxmox"|"truenas"|"docker"|"server"|"database") { return Err("Icône invalide".into()); }
         if self.group.len() > 200 || self.environment.len() > 40 { return Err("Groupe ou environnement trop long".into()); }
         Ok(())
     }
@@ -58,21 +61,32 @@ impl Host {
 #[serde(default)]
 pub struct Workspace { pub id: String, pub name: String, pub hosts: Vec<String> }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Snippet { pub id: String, pub name: String, pub command: String }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomTheme { pub id: String, pub label: String, pub background: String, pub foreground: String, pub accent: String, pub ansi: [String;16] }
+fn valid_color(c: &str) -> bool { c.len()==7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) }
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
     pub font_size: u16, pub language: String,
+    pub snippets: Vec<Snippet>, pub custom_themes: Vec<CustomTheme>, pub compact_mode: bool, pub sidebar_width: u16, pub split_ratio: u8,
     pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
     pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String, pub cloud_auto_backup: bool, pub cloud_keep_versions: u16,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0 }
+        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0 }
     }
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
         if !matches!(self.vault_idle_minutes,0|5|15|30|60) || self.cloud_url.len()>2048 || self.cloud_keep_versions>500 || self.cloud_login_url.len()>4096 || self.cloud_login_url.chars().any(|c|c.is_control()||matches!(c,'?'|'#')) || self.cloud_username.len()>200 || !matches!(self.cloud_mode.as_str(),"nextcloud"|"folder") || self.cloud_folder.len()>8192 || self.cloud_folder.chars().any(|c|c.is_control()) { return Err("Préférences du coffre ou du cloud invalides".into()); }
+        if !(180..=520).contains(&self.sidebar_width) || !(20..=80).contains(&self.split_ratio) || self.snippets.len()>500 || self.custom_themes.len()>30 { return Err("Préférences d’interface invalides".into()); }
+        let mut snippet_ids = std::collections::HashSet::new();
+        for s in &self.snippets { if s.id.is_empty() || s.id.len()>100 || !snippet_ids.insert(&s.id) || s.name.trim().is_empty() || s.name.len()>200 || s.command.trim().is_empty() || s.command.len()>16384 || s.command.contains('\0') { return Err("Snippet invalide".into()); } }
+        let mut theme_ids = std::collections::HashSet::new();
+        for t in &self.custom_themes { if !t.id.starts_with("custom-") || t.id.len()>64 || !t.id.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-') || !theme_ids.insert(&t.id) || t.label.trim().is_empty() || t.label.len()>100 || ![&t.background,&t.foreground,&t.accent].iter().all(|c|valid_color(c)) || !t.ansi.iter().all(|c|valid_color(c)) { return Err("Thème personnalisé invalide".into()); } }
         if self.hosts.len() > 10000 || self.workspaces.len() > 1000 { return Err("Configuration trop volumineuse".into()); }
         if !(10..=24).contains(&self.font_size) { return Err("Taille de police invalide".into()); }
         let mut ids = std::collections::HashSet::new();
@@ -123,6 +137,11 @@ pub enum TerminalEvent { Data { base64: String }, Exit { code: Option<u32> }, Er
 fn dimensions(rows: u16, cols: u16) -> PtySize {
     PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(2, 1000), pixel_width: 0, pixel_height: 0 }
 }
+fn tmux_command(id: &str) -> String {
+    use sha2::{Digest,Sha256};
+    let digest=format!("{:x}",Sha256::digest(id.as_bytes()));
+    format!("if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s origami-{}; else printf '%s\\n' '[OrigamiShell] tmux absent : session SSH classique.'; exec \"${{SHELL:-/bin/sh}}\" -l; fi",&digest[..16])
+}
 fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: Option<&auth::PreparedAuth>) -> Result<CommandBuilder> {
     let mut cmd = match req.mode {
         Mode::Local => CommandBuilder::new_default_prog(),
@@ -147,7 +166,10 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
             }
             if !host.identity.is_empty() { c.arg("-i"); c.arg(&host.identity); }
             c.arg("--");
-            if ssh { c.arg(format!("{}@{}", host.username, host.address)); }
+            if ssh {
+                c.arg(format!("{}@{}", host.username, host.address));
+                if host.tmux { c.arg(tmux_command(&host.id)); }
+            }
             else {
                 let address = if host.address.contains(':') { format!("[{}]", host.address) } else { host.address.clone() };
                 c.arg(format!("{}@{}", host.username, address));
@@ -249,7 +271,24 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(), icon: String::new(), tmux: false }
+    }
+    #[test] fn tmux_name_is_stable_and_shell_safe() {
+        let cmd=tmux_command("host'; rm -rf /");
+        assert!(cmd.contains("tmux new-session -A -s origami-"));
+        assert!(!cmd.contains("rm -rf"));
+        assert_eq!(cmd,tmux_command("host'; rm -rf /"));
+        assert_ne!(cmd,tmux_command("other"));
+    }
+    #[test] fn personalization_config_validates_and_roundtrips() {
+        let mut c=Config::default();c.sidebar_width=320;c.split_ratio=35;c.compact_mode=true;
+        c.snippets.push(Snippet{id:"one".into(),name:"Status".into(),command:"systemctl status nginx".into()});
+        c.custom_themes.push(CustomTheme{id:"custom-test".into(),label:"Personal".into(),background:"#112233".into(),foreground:"#eeeeee".into(),accent:"#ffca78".into(),ansi:std::array::from_fn(|_|"#ffffff".into())});
+        let mut h=host();h.tmux=true;h.icon="debian".into();c.hosts.push(h);
+        assert!(c.validate().is_ok());
+        let d:Config=serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(d.sidebar_width,320);assert!(d.hosts[0].tmux);assert_eq!(d.custom_themes[0].id,"custom-test");
+        c.custom_themes[0].ansi[0]="url(evil)".into();assert!(c.validate().is_err());
     }
     #[test] fn validate_host() {
         let mut h = host(); assert!(h.validate().is_ok());
@@ -301,3 +340,4 @@ pub mod backup;
 pub mod rdp;
 
 mod rdp_branding;
+pub mod rdp_embed;

@@ -19,13 +19,13 @@ export function mountVault({isDesktop,notify,activeTab}) {
         <label>Utilisateur (facultatif)<input id="vault-entry-username" maxlength="200"></label>
         <label>Type<select id="vault-entry-kind"><option value="password">Mot de passe</option><option value="ssh-key">Clé SSH privée</option><option value="note">Note protégée</option></select></label>
         <label id="vault-entry-value-label">Contenu<input type="password" id="vault-entry-password" autocomplete="off"><textarea id="vault-entry-value" rows="4" autocomplete="off" spellcheck="false" hidden></textarea><small>Les mots de passe restent masqués. Les clés SSH et notes sont visibles pendant la saisie.</small></label>
-        <div class="vault-toolbar"><button class="secondary-btn" type="button" id="vault-entry-cancel">Annuler</button><button class="primary-btn" type="submit">Enregistrer</button></div>
+        <label id="vault-passphrase-label" hidden>Phrase secrète de la clé (facultative)<input type="password" id="vault-entry-passphrase" autocomplete="off" maxlength="4096"><small>Pour les clés OpenSSH chiffrées. La phrase secrète est conservée uniquement dans le coffre chiffré.</small></label><div class="vault-toolbar"><button class="secondary-btn" type="button" id="vault-entry-cancel">Annuler</button><button class="primary-btn" type="submit">Enregistrer</button></div>
       </form>
       <section id="vault-reveal-section" hidden>
         <label>Secret révélé temporairement<textarea id="vault-revealed" readonly rows="4" spellcheck="false"></textarea></label>
         <div class="vault-toolbar"><button class="secondary-btn" id="vault-hide">Masquer</button></div>
       </section>
-      <p class="vault-hint"><span id="vault-idle-hint"></span> Les comptes peuvent être associés aux connexions SSH. Les clés privées protégées par phrase secrète nécessitent encore le mode manuel.</p>
+      <p class="vault-hint"><span id="vault-idle-hint"></span> Les comptes peuvent être associés aux connexions SSH. Les clés OpenSSH chiffrées peuvent être associées à leur phrase secrète.</p>
     </section>
     <p id="vault-error" class="form-error" role="alert"></p>
   </div>`;
@@ -33,9 +33,9 @@ export function mountVault({isDesktop,notify,activeTab}) {
   const $=s=>d.querySelector(s);let status={exists:false,unlocked:false},busy=false,hideTimer=null,unlockWait=null;
   const showError=e=>{$('#vault-error').textContent=String(e);};
   function clearReveal(){clearTimeout(hideTimer);$('#vault-revealed').value='';$('#vault-reveal-section').hidden=true;}
-  function entryKind(){const isPassword=$('#vault-entry-kind').value==='password';$('#vault-entry-password').hidden=!isPassword;$('#vault-entry-password').required=isPassword;$('#vault-entry-value').hidden=isPassword;$('#vault-entry-value').required=!isPassword;}
-  $('#vault-entry-kind').onchange=()=>{ $('#vault-entry-password').value='';$('#vault-entry-value').value='';entryKind();};
-  function clearEditor(){for(const id of ['id','label','username','value','password'])$('#vault-entry-'+id).value='';$('#vault-entry-form').hidden=true;}
+  function entryKind(){const isKey=$('#vault-entry-kind').value==='ssh-key';$('#vault-passphrase-label').hidden=!isKey;if(!isKey)$('#vault-entry-passphrase').value='';const isPassword=$('#vault-entry-kind').value==='password';$('#vault-entry-password').hidden=!isPassword;$('#vault-entry-password').required=isPassword;$('#vault-entry-value').hidden=isPassword;$('#vault-entry-value').required=!isPassword;}
+  $('#vault-entry-kind').onchange=()=>{ $('#vault-entry-passphrase').value='';$('#vault-entry-password').value='';$('#vault-entry-value').value='';entryKind();};
+  function clearEditor(){for(const id of ['id','label','username','value','password','passphrase'])$('#vault-entry-'+id).value='';$('#vault-entry-form').hidden=true;}
   function clearSensitive(){clearReveal();clearEditor();$('#vault-master').value='';$('#vault-confirm').value='';}
   function renderStatus(){
     $('#vault-auth-form').hidden=!isDesktop||status.unlocked;
@@ -59,14 +59,14 @@ export function mountVault({isDesktop,notify,activeTab}) {
     for(const entry of entries){
       const row=document.createElement('div');row.className='secret-row';
       const text=document.createElement('div');text.className='secret-info';
-      const strong=document.createElement('strong');strong.textContent=entry.label;const small=document.createElement('small');small.textContent=({password:'Mot de passe','ssh-key':'Clé SSH',note:'Note'})[entry.kind]+(entry.username?' · '+entry.username:'');text.append(strong,small);row.append(text);
+      const strong=document.createElement('strong');strong.textContent=entry.label;const small=document.createElement('small');small.textContent=({password:'Mot de passe','ssh-key':'Clé SSH',note:'Note'})[entry.kind]+(entry.username?' · '+entry.username:'')+(entry.has_passphrase?' · Phrase secrète enregistrée':'');text.append(strong,small);row.append(text);
       row.append(btn('Révéler',()=>operation(async()=>{clearReveal();$('#vault-revealed').value=await invoke('vault_reveal',{id:entry.id});$('#vault-reveal-section').hidden=false;hideTimer=setTimeout(clearReveal,30000);})));
       if(entry.kind==='password')row.append(btn('Insérer',()=>operation(async()=>{
         const tab=activeTab();if(!tab||tab.mode!=='ssh'||tab.state!=='running'||!tab.runId)throw new Error('Ouvrez d’abord une session SSH.');
         if(!confirm('Insérer ce mot de passe dans '+tab.label+' ? Vérifiez que le terminal attend bien un mot de passe. Aucun retour à la ligne ne sera envoyé.'))return;
         await invoke('vault_insert_password',{id:entry.id,sessionId:tab.runId});d.close();tab.term.focus();notify('Secret inséré sans validation de la ligne.');
       })));
-      row.append(btn('Modifier',()=>operation(async()=>{clearReveal();$('#vault-entry-id').value=entry.id;$('#vault-entry-label').value=entry.label;$('#vault-entry-username').value=entry.username;$('#vault-entry-kind').value=entry.kind;entryKind();$(entry.kind==='password'?'#vault-entry-password':'#vault-entry-value').value=await invoke('vault_reveal',{id:entry.id});$('#vault-entry-form').hidden=false;})));
+      row.append(btn('Modifier',()=>operation(async()=>{clearReveal();$('#vault-entry-id').value=entry.id;$('#vault-entry-label').value=entry.label;$('#vault-entry-username').value=entry.username;$('#vault-entry-kind').value=entry.kind;entryKind();$('#vault-entry-passphrase').value='';$('#vault-entry-passphrase').value=entry.has_passphrase?await invoke('vault_key_passphrase',{id:entry.id}):'';$(entry.kind==='password'?'#vault-entry-password':'#vault-entry-value').value=await invoke('vault_reveal',{id:entry.id});$('#vault-entry-form').hidden=false;})));
       row.append(btn('×',()=>operation(async()=>{if(confirm('Supprimer ce secret ?')){await invoke('vault_remove',{id:entry.id});clearReveal();clearEditor();await list();}}),'danger-btn'));
       root.append(row);
     }
@@ -84,8 +84,8 @@ export function mountVault({isDesktop,notify,activeTab}) {
   $('#vault-add').onclick=()=>{clearReveal();clearEditor();$('#vault-entry-kind').value='password';entryKind();$('#vault-entry-form').hidden=false;$('#vault-entry-label').focus();};
   $('#vault-entry-cancel').onclick=clearEditor;$('#vault-hide').onclick=clearReveal;
   $('#vault-entry-form').onsubmit=e=>{e.preventDefault();operation(async()=>{
-    const entry={id:$('#vault-entry-id').value||crypto.randomUUID(),label:$('#vault-entry-label').value.trim(),username:$('#vault-entry-username').value.trim(),kind:$('#vault-entry-kind').value,value:$('#vault-entry-kind').value==='password'?$('#vault-entry-password').value:$('#vault-entry-value').value};
-    try{await invoke('vault_put',{entry});}finally{entry.value='';$('#vault-entry-value').value='';$('#vault-entry-password').value='';}
+    const entry={id:$('#vault-entry-id').value||crypto.randomUUID(),label:$('#vault-entry-label').value.trim(),username:$('#vault-entry-username').value.trim(),kind:$('#vault-entry-kind').value,value:$('#vault-entry-kind').value==='password'?$('#vault-entry-password').value:$('#vault-entry-value').value,passphrase:$('#vault-entry-kind').value==='ssh-key'?$('#vault-entry-passphrase').value:''};
+    try{await invoke('vault_put',{entry});}finally{entry.passphrase='';$('#vault-entry-passphrase').value='';entry.value='';$('#vault-entry-value').value='';$('#vault-entry-password').value='';}
     clearEditor();await list();notify('Secret chiffré et enregistré.');
   });};
   setInterval(async()=>{if(!d.open||busy||!isDesktop)return;try{const next=await invoke('vault_status');if(next.unlocked!==status.unlocked){status=next;renderStatus();if(status.unlocked)await list();}}catch{}},5000);

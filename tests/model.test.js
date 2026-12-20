@@ -59,3 +59,19 @@ test('advanced RDP display and security options are validated',()=>{
   assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,...patch}}));
  }
 });
+
+import {connectionTree,reorderIds,registerCustomThemes,ANSI_KEYS} from '../src/model.js';
+test('nested server groups preserve hosts at intermediate levels',()=>{
+  const tree=connectionTree(groupedHosts([{...host,group:'Production'},{...host,id:'b',group:'Production/Linux/Mail'},{...host,id:'c',group:'Recette/Windows'}]));
+  assert.equal(tree.children.get('Production').hosts.length,1);
+  assert.equal(tree.children.get('Production').children.get('Linux').children.get('Mail').hosts[0].id,'b');
+});
+test('tab drag reorders without duplicating or losing sessions',()=>{
+  assert.deepEqual(reorderIds(['a','b','c'],'a','c'),['b','c','a']);
+  assert.deepEqual(reorderIds(['a','b','c'],'c','a'),['c','a','b']);
+  assert.deepEqual(reorderIds(['a','b'],'x','b'),['a','b']);
+});
+test('custom themes support host overrides and preserve built-ins',()=>{
+  const theme={id:'custom-test',label:'My theme',background:'#111122',foreground:'#efefef',accent:'#ffca78',ansi:ANSI_KEYS.map(k=>THEMES.graphite[k])};
+  registerCustomThemes([theme,{...theme,id:'graphite'}]);assert.equal(THEMES['custom-test'].background,'#111122');assert.equal(sessionTheme('midnight','custom-test'),'custom-test');assert.equal(THEMES.graphite.label,'Graphite Melon');registerCustomThemes([]);assert.equal(sessionTheme('midnight','custom-test'),'midnight');
+});
