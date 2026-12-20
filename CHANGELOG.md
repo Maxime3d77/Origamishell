@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5-alpha
+
+- Détection du format installé (DEB propriétaire de l’exécutable ou AppImage).
+- Un bouton installe directement le paquet compatible depuis GitHub, avec autorisation système pour le DEB.
+- Affichage de la progression, confirmation de la version effectivement installée et relance du nouvel exécutable après confirmation.
+- Conservation du paquet vérifié en cas d’annulation ou de refus d’autorisation, sans changement de format automatique.
+
 ## 0.4.4-alpha
 
 - Sélection du compte du coffre dans les fiches de connexion SSH/SFTP et remplissage de l'utilisateur.

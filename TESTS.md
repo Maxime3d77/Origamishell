@@ -56,3 +56,10 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - Rust : compilation du cœur réussie, 10 tests exécutés avec succès, dont validation de l'association et refus d'un utilisateur différent, d'une référence manquante ou d'un coffre verrouillé.
 - Deux nouveaux tests (courtier askpass à usage unique et chargement/nettoyage de l'agent SSH isolé) sont exécutés par CI. L'environnement local interdit le bind sur les sockets Unix ; ces deux tests ont été explicitement désactivés lors du passage local via ORIGAMISHELL_SKIP_SOCKET_TESTS.
 - Authentification contre un serveur SSH distant, package desktop final et audit de sécurité : à valider. Testez d'abord avec des comptes de recette.
+
+
+## 0.4.5
+
+- Tests Rust ciblés : sélection d'une release compatible, propriété exacte du paquet DEB, construction de la commande d'installation sans shell, contrôle SHA-256, statut configuré du paquet, métadonnées d’un vrai paquet de test et remplacement atomique AppImage (7 réussis).
+- Vérification du paquet v0.4.4 publié : SHA-256 GitHub conforme, métadonnées `Package: origami-shell`, `Version: 0.4.4`, `Architecture: amd64`, exécutable `/usr/bin/origamishell`.
+- Tests JavaScript (9 réussis), build Vite et navigateur avec API Tauri simulée (DEB, AppImage, autorisation refusée, action de redémarrage) réussis. Une installation APT avec élévation de privilèges et un redémarrage réel de l'application doivent être validés sur un poste Linux de recette muni d'un agent Polkit. Les contrôles locaux ne modifient pas les paquets du système.

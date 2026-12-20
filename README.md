@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.4-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.5-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -27,13 +27,23 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
 
+## Nouveautés 0.4.5-alpha — mise à jour en un clic
+
+- Détection du format réel : AppImage lancée ou exécutable appartenant au paquet Debian `origami-shell`. Pas de sélection DEB/AppImage lorsque le format est connu.
+- Depuis **Préférences → Mises à jour**, le bouton **Mettre à jour** télécharge automatiquement le paquet compatible, vérifie sa taille, son SHA-256 et (DEB) ses métadonnées.
+- **DEB** : installation APT via l'autorisation graphique Polkit (`pkexec`), ou PackageKit si disponible. Si l'autorisation est annulée/refusée ou si aucun installateur graphique n'est présent, le DEB vérifié est conservé et peut être ouvert ou installé manuellement. OrigamiShell ne collecte jamais le mot de passe administrateur.
+- **AppImage personnelle** : remplacement atomique de l'AppImage actuelle sans privilège, avec sauvegarde de la précédente. Les AppImages non modifiables doivent être déplacées dans un dossier personnel.
+- **Redémarrer OrigamiShell** : disponible seulement lorsque l'installation a été confirmée. Aucun redémarrage imposé ; le logiciel avertit si des sessions sont ouvertes et refuse de redémarrer pendant un transfert SFTP.
+- Une installation issue des sources ou un autre format n'est jamais remplacé en silence. Une AppImage portable peut être téléchargée séparément. Les releases actuelles sont x86_64.
+- L'empreinte GitHub assure l'intégrité, mais ne constitue pas une signature indépendante. L'installation système reste soumise à l'autorisation du système.
+
 ## Nouveautés 0.4.4-alpha — comptes du coffre
 - Sélection d'un compte dans les fiches SSH/SFTP, remplissage automatique de son utilisateur et association persistante par identifiant, sans secret dans la configuration.
 - Déverrouillage du coffre à la demande. Les mots de passe utilisent le canal askpass local à usage unique d'OpenSSH ; les clés privées utilisables sans phrase secrète utilisent un agent SSH isolé et temporaire.
 - Pour un serveur inconnu, vérifiez l'empreinte en connexion manuelle (bouton cadenas dans la barre du terminal), puis reconnectez-vous avec le coffre. Les mots de passe liés exigent une clé d'hôte déjà connue et n'utilisent pas la configuration SSH personnalisée ; le mode manuel conserve celle-ci.
 - Les clés protégées par phrase secrète et les méthodes clavier-interactives ne sont pas encore prises en charge par l'association automatique. Utilisez le mode manuel.
 
-## Nouveautés 0.4.3-alpha — démarrage et mises à jour
+## Nouveautés 0.4.3-alpha — démarrage et première version des mises à jour
 
 - **Préférences → Ouvrir OrigamiShell à l'ouverture de session Linux** : création/suppression d'une entrée XDG dans le dossier utilisateur. Le logiciel démarre après connexion à un environnement graphique compatible ; aucun root requis. Conservez l'AppImage dans un dossier permanent.
 - **Mises à jour** : interrogation automatique des Releases GitHub au démarrage puis toutes les six heures, vérification manuelle et indicateur visible dans la barre supérieure. Le canal inclut les préversions alpha.

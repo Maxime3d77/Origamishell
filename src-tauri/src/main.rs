@@ -3,7 +3,7 @@ use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
 
-struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>> }
+struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>> }
 #[tauri::command]
 fn load_config(state: State<AppState>) -> Result<Config, String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
@@ -162,15 +162,39 @@ async fn update_check()->Result<updates::UpdateStatus,String>{
 #[tauri::command]
 async fn update_apply(state:State<'_,AppState>,tag:String,kind:String,destination:Option<String>,install:bool,progress:Channel<updates::Progress>)->Result<updates::Installed,String>{
     let lock=state.update_lock.clone();
+    let restart_path=state.update_restart_path.clone();
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=lock.try_lock().map_err(|_|"Une mise à jour est déjà en cours".to_string())?;
         let dest=destination.as_deref().map(std::path::Path::new);
-        updates::apply(&tag,&kind,dest,install,|event|progress.send(event).is_ok())
+        let result=updates::apply(&tag,&kind,dest,install,|event|progress.send(event).is_ok())?;
+        if result.installed {
+            *restart_path.lock().map_err(|e|e.to_string())?=Some(PathBuf::from(&result.path));
+        }
+        Ok(result)
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn update_open_deb(tag:String,path:String)->Result<(),String>{
     tauri::async_runtime::spawn_blocking(move||updates::open_deb(&tag,std::path::Path::new(&path))).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+fn update_restart(app:tauri::AppHandle,state:State<AppState>)->Result<(),String>{
+    let _guard=state.update_lock.try_lock().map_err(|_|"Une mise à jour est déjà en cours".to_string())?;
+    if !state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
+        return Err("Attendez la fin des transferts SFTP avant de redémarrer.".into())
+    }
+    let path=state.update_restart_path.lock().map_err(|e|e.to_string())?.clone().ok_or("Aucune installation confirmée")?;
+    if !path.is_absolute()||!path.is_file(){return Err("Nouvel exécutable introuvable".into())}
+    // Relaunch the installed pathname, not /proc/self/exe (which may be the old inode).
+    let mut command=std::process::Command::new(path);
+    if std::env::var_os("APPIMAGE").is_some(){
+        for name in ["APPIMAGE","APPDIR","OWD","ARGV0","LD_LIBRARY_PATH","LD_PRELOAD"]{command.env_remove(name);}
+    }
+    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e|format!("Relance impossible : {e}"))?;
+    state.sessions.close_all();
+    if let Ok(mut vault)=state.vault.lock(){vault.lock();}
+    app.exit(0);
+    Ok(())
 }
 fn main() {
     if let Some(code) = origamishell_core::auth::askpass_exit_code() { std::process::exit(code); }
@@ -185,10 +209,10 @@ fn main() {
                 let Some(v)=weak.upgrade() else{break;};
                 if let Ok(mut guard)=v.lock(){guard.expire();};
             });
-            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())) });
+            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) { let state=window.state::<AppState>(); state.sessions.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
         })
