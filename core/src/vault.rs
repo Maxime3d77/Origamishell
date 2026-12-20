@@ -10,7 +10,8 @@ use std::{
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 const AAD: &[u8] = b"OrigamiShell local vault v1";
-const IDLE: Duration = Duration::from_secs(300);
+const BACKUP_AAD: &[u8] = b"OrigamiShell encrypted snapshot v1";
+pub const MAX_BACKUP: u64 = 40 * 1024 * 1024;
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 struct Envelope { version: u8, salt: String, nonce: String, ciphertext: String }
@@ -21,11 +22,16 @@ pub struct Secret {
 #[derive(Serialize)]
 pub struct SecretInfo { pub id: String, pub label: String, pub username: String, pub kind: String }
 #[derive(Serialize)]
-pub struct VaultStatus { pub exists: bool, pub unlocked: bool }
+pub struct VaultStatus { pub exists: bool, pub unlocked: bool, pub idle_minutes: u16 }
 struct Unlocked {
     key: Zeroizing<[u8; 32]>, salt: [u8; 16], records: Vec<Secret>, at: Instant, revision: Vec<u8>,
 }
-pub struct Vault { path: PathBuf, unlocked: Option<Unlocked> }
+pub struct PreparedRestore {
+    pub folder:PathBuf,
+    config:crate::Config,
+    vault:Vec<u8>,
+}
+pub struct Vault { path: PathBuf, unlocked: Option<Unlocked>, idle_minutes: u16 }
 
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes=[0;N]; getrandom::getrandom(&mut bytes).map_err(err)?; Ok(bytes)
@@ -80,16 +86,20 @@ fn atomic_write(path:&Path,bytes:&[u8],first:bool)->Result<()> {
     result
 }
 fn validate(entry:&Secret)->Result<()>{
-    if entry.id.is_empty() || entry.id.len()>100 || entry.label.trim().is_empty() || entry.label.len()>200 || entry.username.len()>200 || entry.value.is_empty() || entry.value.len()>1024*1024 || !matches!(entry.kind.as_str(),"password"|"ssh-key"|"note"){
+    if entry.id.is_empty() || entry.id.len()>100 || entry.label.trim().is_empty() || entry.label.len()>200 || entry.username.len()>200 || entry.value.is_empty() || entry.value.len()>1024*1024 || !matches!(entry.kind.as_str(),"password"|"ssh-key"|"note"|"nextcloud"){
         return Err("Entrée de coffre invalide".into());
     }
     if entry.kind=="password" && entry.value.chars().any(|c|c.is_control()){return Err("Caractères de contrôle interdits dans un mot de passe à insérer".into())}
     Ok(())
 }
 impl Vault {
-    pub fn new(path:PathBuf)->Self{Self{path,unlocked:None}}
-    pub fn expire(&mut self){if self.unlocked.as_ref().is_some_and(|v|v.at.elapsed()>=IDLE){self.lock();}}
-    pub fn status(&mut self)->VaultStatus{self.expire();VaultStatus{exists:self.path.exists(),unlocked:self.unlocked.is_some()}}
+    pub fn new(path:PathBuf)->Self{Self{path,unlocked:None,idle_minutes:30}}
+    pub fn set_idle_minutes(&mut self,minutes:u16)->Result<()> {
+        if !matches!(minutes,0|5|15|30|60){return Err("Délai de verrouillage invalide".into())}
+        self.idle_minutes=minutes;self.expire();Ok(())
+    }
+    pub fn expire(&mut self){if self.idle_minutes!=0 && self.unlocked.as_ref().is_some_and(|v|v.at.elapsed()>=Duration::from_secs(u64::from(self.idle_minutes)*60)){self.lock();}}
+    pub fn status(&mut self)->VaultStatus{self.expire();VaultStatus{exists:self.path.exists(),unlocked:self.unlocked.is_some(),idle_minutes:self.idle_minutes}}
     pub fn lock(&mut self){self.unlocked=None;}
     pub fn create(&mut self,password:String)->Result<()>{
         let password=Zeroizing::new(password);
@@ -115,7 +125,7 @@ impl Vault {
         data.at=Instant::now();Ok(data)
     }
     pub fn list(&mut self)->Result<Vec<SecretInfo>>{
-        Ok(self.access()?.records.iter().map(|r|SecretInfo{id:r.id.clone(),label:r.label.clone(),username:r.username.clone(),kind:r.kind.clone()}).collect())
+        Ok(self.access()?.records.iter().filter(|r|r.kind!="nextcloud").map(|r|SecretInfo{id:r.id.clone(),label:r.label.clone(),username:r.username.clone(),kind:r.kind.clone()}).collect())
     }
     pub fn reveal(&mut self,id:&str)->Result<String>{self.access()?.records.iter().find(|r|r.id==id).map(|r|r.value.clone()).ok_or("Entrée introuvable".into())}
     pub fn password(&mut self,id:&str)->Result<Zeroizing<String>>{
@@ -129,6 +139,89 @@ impl Vault {
             "ssh-key"=>Ok(crate::auth::Credential::Key(Zeroizing::new(record.value.clone()))),
             _=>Err("Ce secret n’est pas un compte SSH".into())
         }
+    }
+    /// Encrypt both the configuration and the existing encrypted vault as one snapshot.
+    pub fn snapshot(&mut self,config:&crate::Config)->Result<Vec<u8>> {
+        config.validate()?;
+        let path=self.path.clone();
+        let data=self.access()?;
+        if read_checked(&path)?!=data.revision{return Err("Coffre modifié par un autre processus".into())}
+        let nonce=random::<24>()?;
+        let plain=Zeroizing::new(serde_json::to_vec(&(config,STANDARD.encode(&data.revision))).map_err(err)?);
+        let encrypted=cipher(&data.key).encrypt(XNonce::from_slice(&nonce),Payload{msg:&plain,aad:BACKUP_AAD}).map_err(|_|"Chiffrement de la sauvegarde impossible")?;
+        let bytes=serde_json::to_vec(&Envelope{version:1,salt:STANDARD.encode(data.salt),nonce:STANDARD.encode(nonce),ciphertext:STANDARD.encode(encrypted)}).map_err(err)?;
+        if bytes.len() as u64>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
+        Ok(bytes)
+    }
+    pub fn nextcloud_password(&mut self,url:&str,username:&str)->Result<Zeroizing<String>> {
+        let r=self.access()?.records.iter().find(|r|r.id=="origami-nextcloud-v1"&&r.kind=="nextcloud").ok_or("Mot de passe d’application Nextcloud non enregistré")?;
+        let data:crate::cloud::SavedCredential=serde_json::from_str(&r.value).map_err(|_|"Identifiant Nextcloud invalide")?;
+        if data.url!=url || data.username!=username{return Err("L’adresse ou le compte Nextcloud a changé ; saisissez son mot de passe d’application".into())}
+        Ok(Zeroizing::new(data.password.clone()))
+    }
+    pub fn remember_nextcloud(&mut self,credential:&crate::cloud::SavedCredential)->Result<()> {
+        self.put(Secret{id:"origami-nextcloud-v1".into(),label:"Nextcloud".into(),username:credential.username.clone(),kind:"nextcloud".into(),value:serde_json::to_string(credential).map_err(err)?})
+    }
+    /// Decrypt and validate the snapshot, returning configuration plus the original vault envelope.
+    pub fn decode_snapshot(bytes:&[u8],password:String)->Result<(crate::Config,Vec<u8>)> {
+        let password=Zeroizing::new(password);
+        if bytes.len() as u64>MAX_BACKUP||password.len()>1024{return Err("Sauvegarde ou phrase secrète trop volumineuse".into())}
+        let env:Envelope=serde_json::from_slice(bytes).map_err(|_|"Format de sauvegarde invalide")?;
+        if env.version!=1{return Err("Version de sauvegarde inconnue".into())}
+        let salt=decode::<16>(&env.salt)?;let nonce=decode::<24>(&env.nonce)?;
+        let key=derive(&password,&salt)?;
+        let encrypted=STANDARD.decode(env.ciphertext).map_err(err)?;
+        let plain=Zeroizing::new(cipher(&key).decrypt(XNonce::from_slice(&nonce),Payload{msg:&encrypted,aad:BACKUP_AAD}).map_err(|_|"Mot de passe maître incorrect ou sauvegarde altérée")?);
+        let (config,vault):(crate::Config,String)=serde_json::from_slice(&plain).map_err(|_|"Contenu de sauvegarde invalide")?;
+        config.validate()?;
+        let vault=STANDARD.decode(vault).map_err(err)?;
+        if vault.len() as u64>MAX_FILE{return Err("Coffre sauvegardé trop volumineux".into())}
+        let _=open_vault(&vault,&password)?;
+        Ok((config,vault))
+    }
+    /// Restore into a separate private folder; never overwrite the live files here.
+    pub fn restore_to_folder(bytes:&[u8],password:String,config_dir:&Path)->Result<PreparedRestore>{
+        let (config,vault)=Self::decode_snapshot(bytes,password)?;
+        fs::create_dir_all(config_dir).map_err(err)?;
+        let folder=tempfile::Builder::new().prefix("restauration-origami-").tempdir_in(config_dir).map_err(err)?;
+        fs::set_permissions(folder.path(),fs::Permissions::from_mode(0o700)).map_err(err)?;
+        crate::save_config(&folder.path().join("config.json"),&config)?;
+        atomic_write(&folder.path().join("vault.json"),&vault,true)?;
+        Ok(PreparedRestore{folder:folder.keep(),config,vault})
+    }
+    /// Preserve the live files before atomically replacing each file. In case the
+    /// second replacement fails, attempt rollback; the recovery folder is retained.
+    pub fn apply_restore(&mut self,config_path:&Path,prepared:&PreparedRestore)->Result<PathBuf>{
+        let dir=config_path.parent().ok_or("Dossier de configuration introuvable")?;
+        if self.path.parent()!=Some(dir){return Err("Chemins de restauration incohérents".into())}
+        prepared.config.validate()?;
+        // The prepared bytes were decrypted and validated in restore_to_folder.
+        let prior=tempfile::Builder::new().prefix("avant-restauration-").tempdir_in(dir).map_err(err)?;
+        fs::set_permissions(prior.path(),fs::Permissions::from_mode(0o700)).map_err(err)?;
+        if fs::metadata(config_path).is_ok_and(|m|m.len()>8*1024*1024){return Err("Configuration locale trop volumineuse ; sauvegardez-la manuellement avant restauration".into())}
+        let old_config=match fs::read(config_path){Ok(v)=>Some(v),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,Err(e)=>return Err(err(e))};
+        let old_vault=match read_checked(&self.path){Ok(v)=>Some(v),Err(_) if !self.path.exists()=>None,Err(e)=>return Err(e)};
+        if let Some(bytes)=&old_config{atomic_write(&prior.path().join("config.json"),bytes,true)?;}
+        if let Some(bytes)=&old_vault{atomic_write(&prior.path().join("vault.json"),bytes,true)?;}
+        let recovery=prior.keep();
+        let config_bytes=serde_json::to_vec_pretty(&prepared.config).map_err(err)?;
+        let result=(||->Result<()>{
+            atomic_write(config_path,&config_bytes,false)?;
+            atomic_write(&self.path,&prepared.vault,false)?;
+            Ok(())
+        })();
+        if let Err(e)=result{
+            let rollback=|path:&Path,old:Option<&Vec<u8>>|->Result<()>{
+                if let Some(bytes)=old{atomic_write(path,bytes,false)}
+                else if path.exists(){fs::remove_file(path).map_err(err)}else{Ok(())}
+            };
+            let a=rollback(config_path,old_config.as_ref());let b=rollback(&self.path,old_vault.as_ref());
+            self.lock();
+            return Err(format!("Restauration échouée : {e}. Copie précédente : {}. {}",recovery.display(),
+                if a.is_ok()&&b.is_ok(){"État précédent rétabli."}else{"Rétablissez les fichiers depuis la copie précédente."}))
+        }
+        self.lock();self.set_idle_minutes(prepared.config.vault_idle_minutes)?;
+        Ok(recovery)
     }
     fn commit(path:&Path,data:&mut Unlocked)->Result<()>{
         if read_checked(path)?!=data.revision{return Err("Coffre modifié par un autre processus : verrouillez puis rechargez-le".into())}
@@ -154,6 +247,41 @@ impl Vault {
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn selectable_lock_and_snapshot(){
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("vault.json");
+        let mut v=Vault::new(path);
+        assert!(v.set_idle_minutes(42).is_err());
+        v.create("test maître sauvegarde".into()).unwrap();
+        v.set_idle_minutes(0).unwrap();
+        v.unlocked.as_mut().unwrap().at=Instant::now()-Duration::from_secs(86400);
+        assert!(v.status().unlocked);
+        v.set_idle_minutes(5).unwrap();assert!(!v.status().unlocked);
+        v.unlock("test maître sauvegarde".into()).unwrap();
+        let cred=crate::cloud::SavedCredential{url:"https://cloud.example/remote.php/dav/files/demo".into(),username:"demo".into(),password:"app-test-secret".into()};
+        v.remember_nextcloud(&cred).unwrap();
+        assert_eq!(v.nextcloud_password(&cred.url,&cred.username).unwrap().as_str(),"app-test-secret");
+        assert!(v.nextcloud_password("https://other.example/remote.php/dav/files/demo",&cred.username).is_err());
+        assert!(v.list().unwrap().is_empty());
+        let mut config=crate::Config::default();config.cloud_url=cred.url.clone();config.cloud_username=cred.username.clone();
+        let backup=v.snapshot(&config).unwrap();
+        assert!(!String::from_utf8_lossy(&backup).contains("cloud.example"));
+        assert!(!String::from_utf8_lossy(&backup).contains("app-test-secret"));
+        let (restored,envelope)=Vault::decode_snapshot(&backup,"test maître sauvegarde".into()).unwrap();
+        assert_eq!(restored.cloud_url,config.cloud_url);
+        assert!(open_vault(&envelope,"test maître sauvegarde").is_ok());
+        let config_path=dir.path().join("config.json");
+        let mut old=crate::Config::default();old.cloud_username="ancien".into();
+        crate::save_config(&config_path,&old).unwrap();
+        let prepared=Vault::restore_to_folder(&backup,"test maître sauvegarde".into(),dir.path()).unwrap();
+        let previous=v.apply_restore(&config_path,&prepared).unwrap();
+        assert_eq!(crate::load_config(&config_path).unwrap().cloud_username,"demo");
+        assert_eq!(crate::load_config(&previous.join("config.json")).unwrap().cloud_username,"ancien");
+        assert!(previous.join("vault.json").exists());
+        assert!(!v.status().unlocked);
+        assert!(Vault::decode_snapshot(&backup,"wrong".into()).is_err());
+        let mut env:Envelope=serde_json::from_slice(&backup).unwrap();let mut ct=STANDARD.decode(env.ciphertext).unwrap();ct[0]^=1;env.ciphertext=STANDARD.encode(ct);
+        assert!(Vault::decode_snapshot(&serde_json::to_vec(&env).unwrap(),"test maître sauvegarde".into()).is_err());
+    }
     #[test]fn vault_roundtrip_and_tamper(){
         let folder=std::env::temp_dir().join(format!("origami-vault-{}",std::process::id()));let path=folder.join("vault.json");
         let mut v=Vault::new(path.clone());

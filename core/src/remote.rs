@@ -6,7 +6,7 @@ use openssh_sftp_client::{Sftp, SftpOptions, metadata::{MetaData, MetaDataBuilde
 use serde::Serialize;
 use sha2::{Sha256, Digest};
 use std::{path::{Path, PathBuf}, process::Stdio, os::unix::fs::PermissionsExt, time::Duration};
-use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWriteExt}, process::{Child,Command}, time::timeout};
+use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, process::{Child,Command}, time::timeout};
 use tempfile::TempDir;
 
 pub struct RemoteControl { host: Host, _dir: TempDir, socket: PathBuf }
@@ -38,6 +38,17 @@ impl RemoteControl {
         let mut c=self.command(true)?;
         let child=c.arg("sftp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?;
         RemoteSftp::from_child(child).await
+    }
+    pub async fn rename(&self,source:&str,destination:&str)->Result<()> {
+        mutation_path(source)?;mutation_path(destination)?;
+        let mut c=self.command(true)?;
+        let mut child=c.arg("sftp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?;
+        let mut input=child.stdin.take().ok_or("Canal SFTP indisponible")?;
+        let mut output=child.stdout.take().ok_or("Canal SFTP indisponible")?;
+        let result=timeout(Duration::from_secs(30),rename_v3(&mut input,&mut output,source,destination)).await;
+        drop(input);drop(output);
+        let _=timeout(Duration::from_secs(3),child.wait()).await;
+        result.map_err(|_|"Délai SFTP dépassé ; vérifiez les deux chemins".to_string())?
     }
     pub async fn exec(&self,command:&str)->Result<CommandResult>{
         if command.trim().is_empty()||command.len()>16384||command.contains('\0'){return Err("Commande invalide".into())}
@@ -130,6 +141,52 @@ pub async fn upload(sftp:&Sftp,local:&str,remote:&str)->Result<u64>{
     if sftp.support_fsync(){rf.sync_all().await.map_err(err)?;}rf.close().await.map_err(err)?;Ok(count)
 }
 pub async fn mkdir(sftp:&Sftp,path:&str)->Result<()> {sftp.fs().create_dir(checked(path)?).await.map_err(err)}
+fn mutation_path(path:&str)->Result<&Path>{
+    let p=checked(path)?;
+    if !p.is_absolute()||p.file_name().is_none()||path.split('/').any(|c|matches!(c,"."|"..")){
+        return Err("Chemin absolu de fichier ou dossier requis (hors racine et ..)".into())
+    }
+    Ok(p)
+}
+pub async fn create_file(sftp:&Sftp,path:&str)->Result<()>{
+    let mut f=sftp.options().write(true).create_new(true).open(mutation_path(path)?).await.map_err(err)?;
+    f.set_permissions(private_permissions()).await.map_err(err)?;f.close().await.map_err(err)
+}
+pub async fn remove(sftp:&Sftp,path:&str)->Result<()>{
+    let p=mutation_path(path)?;let mut fs=sftp.fs();
+    let m=fs.symlink_metadata(p).await.map_err(err)?;
+    let kind=m.file_type().ok_or("Type de fichier inconnu")?;
+    if kind.is_dir(){fs.remove_dir(p).await.map_err(|e|format!("Suppression du dossier refusée (il doit être vide) : {e}"))}
+    else if kind.is_file()||kind.is_symlink(){fs.remove_file(p).await.map_err(err)}
+    else{Err("Ce type de fichier ne peut pas être supprimé".into())}
+}
+// SFTP v3 RENAME (not the OpenSSH POSIX extension): existing destinations must be refused.
+async fn read_frame(reader:&mut (impl AsyncRead+Unpin))->Result<Vec<u8>>{
+    let length=reader.read_u32().await.map_err(err)? as usize;
+    if !(1..=1024*1024).contains(&length){return Err("Réponse SFTP invalide".into())}
+    let mut packet=vec![0;length];reader.read_exact(&mut packet).await.map_err(err)?;Ok(packet)
+}
+async fn send_frame(writer:&mut (impl AsyncWrite+Unpin),packet:&[u8])->Result<()>{
+    writer.write_u32(packet.len() as u32).await.map_err(err)?;
+    writer.write_all(packet).await.map_err(err)?;writer.flush().await.map_err(err)
+}
+async fn rename_v3(writer:&mut (impl AsyncWrite+Unpin),reader:&mut (impl AsyncRead+Unpin),source:&str,destination:&str)->Result<()>{
+    mutation_path(source)?;mutation_path(destination)?;
+    if source==destination{return Err("Le fichier est déjà à cet emplacement".into())}
+    send_frame(writer,&[1,0,0,0,3]).await?;
+    let version=read_frame(reader).await?;
+    if version.len()<5||version[0]!=2||version[1..5]!=[0,0,0,3]{return Err("Version SFTP incompatible".into())}
+    let mut packet=vec![18,0,0,0,1];
+    for path in [source,destination]{
+        packet.extend_from_slice(&(path.len() as u32).to_be_bytes());packet.extend_from_slice(path.as_bytes());
+    }
+    send_frame(writer,&packet).await?;
+    let status=read_frame(reader).await?;
+    if status.len()<9||status[0]!=101||status[1..5]!=[0,0,0,1]{return Err("Réponse de déplacement SFTP invalide".into())}
+    let code=u32::from_be_bytes(status[5..9].try_into().unwrap());
+    if code==0{return Ok(())}
+    Err(format!("Déplacement refusé (code SFTP {code}) : vérifiez la destination, les droits et le système de fichiers. Aucun écrasement demandé."))
+}
 #[derive(Serialize)]pub struct TextFile{pub text:String,pub revision:String}
 const EDIT_LIMIT:usize=1024*1024;
 async fn read_small(sftp:&Sftp,p:&Path)->Result<(Vec<u8>,MetaData)>{
@@ -184,6 +241,36 @@ pub async fn save_text(sftp:&Sftp,path:&str,revision:&str,text:&str)->Result<Sav
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[tokio::test]
+    async fn real_sftp_mutations_and_no_overwrite(){
+        let server="/usr/lib/openssh/sftp-server";if !Path::new(server).exists(){return}
+        let dir=tempfile::tempdir().unwrap();
+        let file=dir.path().join("new.txt");let destination=dir.path().join("renamed.txt");
+        let child=Command::new(server).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().unwrap();
+        let conn=RemoteSftp::from_child(child).await.unwrap();
+        create_file(&conn.client,file.to_str().unwrap()).await.unwrap();
+        assert!(create_file(&conn.client,file.to_str().unwrap()).await.is_err());
+        std::fs::write(&file,"source").unwrap();std::fs::write(&destination,"existing").unwrap();
+        async fn mv(server:&str,source:&Path,dest:&Path)->Result<()> {
+            let mut child=Command::new(server).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().map_err(err)?;
+            let mut stdin=child.stdin.take().unwrap();let mut stdout=child.stdout.take().unwrap();
+            let result=rename_v3(&mut stdin,&mut stdout,source.to_str().unwrap(),dest.to_str().unwrap()).await;
+            drop(stdin);drop(stdout);let _=child.wait().await;result
+        }
+        assert!(mv(server,&file,&destination).await.is_err());
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(),"existing");
+        remove(&conn.client,destination.to_str().unwrap()).await.unwrap();
+        mv(server,&file,&destination).await.unwrap();
+        assert!(!file.exists());assert_eq!(std::fs::read_to_string(&destination).unwrap(),"source");
+        let sub=dir.path().join("dir");mkdir(&conn.client,sub.to_str().unwrap()).await.unwrap();
+        std::fs::write(sub.join("child"),"keep").unwrap();
+        assert!(remove(&conn.client,sub.to_str().unwrap()).await.is_err());
+        assert!(sub.join("child").exists());remove(&conn.client,sub.join("child").to_str().unwrap()).await.unwrap();
+        remove(&conn.client,sub.to_str().unwrap()).await.unwrap();
+        remove(&conn.client,destination.to_str().unwrap()).await.unwrap();
+        assert!(remove(&conn.client,"/").await.is_err());
+        conn.finish().await;
+    }
     #[tokio::test]
     async fn real_sftp_protocol(){
         let server="/usr/lib/openssh/sftp-server";if !Path::new(server).exists(){return;}

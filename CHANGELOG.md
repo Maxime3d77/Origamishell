@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.6-alpha
+
+- SFTP distant : clic droit et barre d'outils, nouveau fichier, édition, renommage, déplacement et suppression confirmée des fichiers et dossiers vides.
+- Déplacement SFTP v3 sans remplacement demandé ; refus des destinations existantes.
+- Délai de verrouillage du coffre configurable, 30 minutes par défaut ou jusqu'à fermeture.
+- Sauvegardes Nextcloud WebDAV versionnées et chiffrées, mot de passe d'application mémorisable dans le coffre.
+- Restauration vérifiée avec confirmation et conservation des données locales précédentes.
+
 ## 0.4.5-alpha
 
 - Détection du format installé (DEB propriétaire de l’exécutable ou AppImage).

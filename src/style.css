@@ -86,3 +86,13 @@
 .settings-nav button{padding:9px 13px;border-radius:7px;border:1px solid var(--border);background:var(--bg);color:var(--muted);font-size:12px;font-weight:600}
 .settings-nav button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-deep);color:var(--accent)}
 .settings-nav button:hover{color:var(--accent)}
+.pane-commands{display:flex;flex-wrap:wrap;gap:5px;padding:8px 10px 0}
+.pane-commands button{font-size:11px;padding:7px 8px;white-space:nowrap}
+.file-context{position:fixed;z-index:100;min-width:190px;padding:5px;border:1px solid var(--border);background:var(--surface2);box-shadow:0 12px 30px var(--shadow);border-radius:9px}
+.file-context[hidden]{display:none}
+.file-context button{display:block;width:100%;padding:10px 12px;text-align:left;border:0;border-radius:5px;background:transparent;font-size:13px;color:var(--text)}
+.file-context button:not(:disabled):hover,.file-context button:focus-visible{background:var(--surface3)}
+.file-context .context-danger{color:#ef8585}.file-context button:disabled{opacity:.42;cursor:default}
+.context-divider{height:1px;background:var(--border);margin:4px 6px}
+.cloud-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cloud-result{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}

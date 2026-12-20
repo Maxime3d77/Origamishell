@@ -17,6 +17,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       <div class="pane-heading"><div><strong>${title}</strong><small>${sub}</small></div><span class="pane-count"></span></div>
       <div class="pane-nav"><button data-act="up" title="Dossier parent" aria-label="Dossier parent ${title}">↑</button><input data-act="path" aria-label="Chemin ${title}"><button data-act="go">Aller</button><button data-act="refresh" title="Actualiser" aria-label="Actualiser ${title}">↻</button></div>
       <div class="pane-tools"><button data-act="mkdir" class="secondary-btn">+ Dossier</button><input data-act="filter" placeholder="Filtrer…" aria-label="Filtrer ${title}"></div>
+      ${side==='remote'?'<div class="pane-commands"><button data-act="newfile" class="secondary-btn">+ Fichier</button><button data-act="edit" class="secondary-btn">Éditer</button><button data-act="rename" class="secondary-btn">Renommer</button><button data-act="move" class="secondary-btn">Déplacer</button><button data-act="remove" class="danger-btn">Supprimer</button></div>':''}
       <div class="pane-table"><table class="file-table"><thead><tr><th><input type="checkbox" data-act="all" aria-label="Tout sélectionner ${title}"></th><th>Nom</th><th>Taille</th><th>${side==='remote'?'Droits':''}</th></tr></thead><tbody></tbody></table></div>
       <div class="pane-footer"><span class="pane-selected"></span></div>
     </section>`;
@@ -25,14 +26,16 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     <div class="transfer-actions"><button id="sftp-upload" class="secondary-btn">Choisir des fichiers…</button><span>Glissez les éléments vers l'autre panneau ou utilisez les flèches.</span><span id="sftp-status" role="status"></span></div>
     <div id="sftp-error" class="form-error remote-message" role="alert"></div>
     <section id="transfer-panel" class="transfer-panel" hidden><div class="transfer-head"><div><strong id="transfer-title">Transferts</strong><small id="transfer-detail"></small></div><button id="transfer-cancel" class="secondary-btn">Annuler</button></div><progress id="transfer-progress" max="100"></progress><div id="transfer-jobs" class="transfer-jobs"></div></section>
+    <div id="sftp-context" class="file-context" role="menu" hidden></div>
     <section id="remote-editor" hidden><div class="editor-toolbar"><strong id="editor-name"></strong><span id="editor-lines"></span><button id="editor-discard" class="secondary-btn">Fermer</button><button id="editor-save" class="primary-btn">Sauvegarder</button></div><div class="editor-hint">Sauvegarde de l'ancien contenu et contrôle des modifications distantes. Fichiers UTF-8, max. 1 Mio.</div><textarea id="editor-content" spellcheck="false" aria-label="Contenu du fichier"></textarea><p id="editor-result" class="remote-message"></p></section>`);
   const f=s=>file.querySelector(s), panel=side=>f(`[data-side="${side}"]`), ctl=(side,act)=>panel(side).querySelector(`[data-act="${act}"]`);
   file.querySelector('.dialog-head button').onclick=()=>closeFile();
-  function closeFile(){if(working){notify('Une opération SFTP est en cours.');return;}if(dirty&&!confirm('Fermer sans sauvegarder les modifications ?'))return;file.close();}
+  function closeContext(){f('#sftp-context').hidden=true;}
+  function closeFile(){closeContext();if(working){notify('Une opération SFTP est en cours.');return;}if(dirty&&!confirm('Fermer sans sauvegarder les modifications ?'))return;file.close();}
   function resetEditor(){edit=null;dirty=false;f('#remote-editor').hidden=true;f('#editor-content').value='';f('#editor-result').textContent='';}
-  file.addEventListener('cancel',e=>{e.preventDefault();closeFile()});
-  file.addEventListener('close',()=>{resetEditor();current=null;drag=null;});
-  function setBusy(b){working=b;file.querySelectorAll('.transfer-grid button,.transfer-grid input,#sftp-upload,#editor-save').forEach(e=>e.disabled=b);if(!b){renderRows('local');renderRows('remote');}updateSelection();}
+  file.addEventListener('cancel',e=>{e.preventDefault();if(!f('#sftp-context').hidden)closeContext();else closeFile()});
+  file.addEventListener('close',()=>{closeContext();resetEditor();current=null;drag=null;});
+  function setBusy(b){working=b;if(b)closeContext();file.querySelectorAll('.transfer-grid button,.transfer-grid input,#sftp-upload,#editor-save').forEach(e=>e.disabled=b);if(!b){renderRows('local');renderRows('remote');}updateSelection();}
   async function op(fn){
     if(working)return;setBusy(true);f('#sftp-error').textContent='';f('#sftp-status').textContent='En cours…';
     try{await fn();f('#sftp-status').textContent='Prêt';}catch(e){f('#sftp-error').textContent=String(e);f('#sftp-status').textContent='Échec';}finally{setBusy(false);}
@@ -51,6 +54,12 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     f('#sftp-upload-selected').disabled=working||!ready||!selected('local').length;
     f('#sftp-download-selected').disabled=working||!ready||!selected('remote').length;
     f('#sftp-upload').disabled=working||!panes.remote.path.startsWith('/');
+    const items=selected('remote');
+    ctl('remote','newfile').disabled=working||!ready;
+    ctl('remote','edit').disabled=working||items.length!==1||items[0].kind!=='file';
+    ctl('remote','rename').disabled=working||items.length!==1;
+    ctl('remote','move').disabled=working||!items.length;
+    ctl('remote','remove').disabled=working||!items.length;
   }
   async function refresh(side,path){
     const value=side==='local'?await invoke('local_list',{path}):await invoke('sftp_list',{...args(),path});
@@ -73,6 +82,16 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
         else if(e.kind==='file'){check.checked=!check.checked;check.onchange();}
       },'file-name');label.title=e.name;label.disabled=working;name.append(label);
       row.append(ct,name,el('td','file-size',e.kind==='directory'?'—':fmt(e.size)));
+      if(side==='remote'){
+        row.oncontextmenu=ev=>{
+          ev.preventDefault();ev.stopPropagation();if(working)return;
+          if(transferable(e)&&!panes.remote.selected.has(e.path)){
+            panes.remote.selected.clear();panes.remote.selected.add(e.path);renderRows('remote');
+          }
+          showContext(ev,transferable(e)?selected('remote'):[e]);
+        };
+        if(e.kind==='file')label.ondblclick=ev=>{ev.preventDefault();openEditor(e);};
+      }
       const action=el('td','file-actions');
       if(side==='remote'){
         if(e.kind==='file'){const editBtn=button('Éditer',()=>openEditor(e),'small-btn');editBtn.disabled=working;editBtn.title='Édition distante';action.append(el('span','perm-inline',e.permissions??'—'),editBtn)}
@@ -114,6 +133,72 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     pane.ondragleave=e=>{if(!pane.contains(e.relatedTarget))pane.classList.remove('drag-over')};
     pane.ondrop=e=>{e.preventDefault();pane.classList.remove('drag-over');if(!drag||drag.side===side||working)return;const d=drag;drag=null;startTransfer(d.side,d.entries)};
   }
+  const goodName=n=>n&&n!=='.'&&n!=='..'&&!/[\/\x00-\x1f\x7f]/.test(n);
+  function newRemoteFile(){
+    if(working||!panes.remote.path.startsWith('/'))return;
+    if(dirty&&!confirm('Abandonner les modifications précédentes ?'))return;
+    const name=prompt('Nom du nouveau fichier');if(name===null)return;
+    if(!goodName(name)){notify('Nom de fichier invalide.',true);return;}
+    const path=join(panes.remote.path,name);
+    op(async()=>{await invoke('sftp_create_file',{...args(),path});resetEditor();await refresh('remote',panes.remote.path);await loadEditor({path});});
+  }
+  function remoteRename(items){
+    if(working||items.length!==1)return;
+    const entry=items[0],name=prompt('Nouveau nom',entry.name);if(name===null||name===entry.name)return;
+    if(!goodName(name)){notify('Nom de fichier invalide.',true);return;}
+    if(edit?.path===entry.path&&dirty){notify('Enregistrez ou fermez le fichier avant de le renommer.',true);return;}
+    const destination=join(parent(entry.path),name);
+    op(async()=>{await invoke('sftp_rename',{...args(),source:entry.path,destination});if(edit?.path===entry.path)resetEditor();await refresh('remote',panes.remote.path);});
+  }
+  function remoteMove(items){
+    if(working||!items.length)return;
+    const dir=prompt('Dossier distant de destination (chemin absolu)',panes.remote.path);if(dir===null)return;
+    if(!dir.startsWith('/')||/[\x00-\x1f\x7f]/.test(dir)||dir.split('/').includes('..')){notify('Chemin distant absolu invalide.',true);return;}
+    if(items.some(e=>edit?.path===e.path&&dirty)){notify('Enregistrez ou fermez le fichier avant de le déplacer.',true);return;}
+    if(!confirm('Déplacer '+items.length+' élément(s) vers '+dir+' ?\n'+items.map(e=>e.name).join('\n')+'\nLes destinations existantes sont refusées.'))return;
+    mutateMany(items,async e=>invoke('sftp_rename',{...args(),source:e.path,destination:join(dir,e.name)}));
+  }
+  function remoteRemove(items){
+    if(working||!items.length)return;
+    if(items.some(e=>edit?.path===e.path&&dirty)){notify('Enregistrez ou fermez le fichier avant de le supprimer.',true);return;}
+    if(!confirm('SUPPRIMER définitivement '+items.length+' élément(s) sur '+file.querySelector('.dialog-head p').textContent+' ?\n'+items.map(e=>e.path).join('\n')+'\nLes dossiers non vides sont refusés.'))return;
+    mutateMany(items,async e=>invoke('sftp_remove',{...args(),path:e.path}));
+  }
+  function mutateMany(items,operation){op(async()=>{
+    const errors=[];
+    for(const entry of items){try{await operation(entry);if(edit?.path===entry.path)resetEditor();}catch(e){errors.push(entry.name+' : '+String(e));}}
+    await refresh('remote',panes.remote.path);
+    if(errors.length)throw Error(errors.join(' ; '));
+  });}
+  function showContext(ev,items=[]){
+    if(working)return;const menu=f('#sftp-context');menu.replaceChildren();
+    function item(label,fn,disabled=false,danger=false){const b=button(label,()=>{closeContext();fn();},danger?'context-danger':'context-item');b.setAttribute('role','menuitem');b.disabled=disabled;menu.append(b)}
+    item('Nouveau fichier',newRemoteFile,!panes.remote.path.startsWith('/'));
+    item('Nouveau dossier',()=>ctl('remote','mkdir').click(),!panes.remote.path.startsWith('/'));
+    if(items.length){
+      menu.append(el('div','context-divider'));
+      item('Éditer',()=>openEditor(items[0]),items.length!==1||items[0].kind!=='file');
+      item('Renommer',()=>remoteRename(items),items.length!==1);
+      item('Déplacer…',()=>remoteMove(items));
+      item('Supprimer',()=>remoteRemove(items),false,true);
+    }
+    menu.hidden=false;
+    const rect=menu.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(ev.clientX,window.innerWidth-rect.width-4))+'px';menu.style.top=Math.max(4,Math.min(ev.clientY,window.innerHeight-rect.height-4))+'px';
+    menu.querySelector('button:not(:disabled)')?.focus();
+  }
+  panel('remote').oncontextmenu=ev=>{ev.preventDefault();showContext(ev);};
+  file.addEventListener('pointerdown',ev=>{if(!f('#sftp-context').contains(ev.target))closeContext();});
+  f('#sftp-context').addEventListener('keydown',ev=>{
+    if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();closeContext();return;}
+    if(ev.key==='ArrowDown'||ev.key==='ArrowUp'){
+      ev.preventDefault();const buttons=[...f('#sftp-context').querySelectorAll('button:not(:disabled)')];const i=buttons.indexOf(document.activeElement);buttons[(i+(ev.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();
+    }
+  });
+  ctl('remote','newfile').onclick=newRemoteFile;
+  ctl('remote','edit').onclick=()=>{const items=selected('remote');if(items.length===1)openEditor(items[0]);};
+  ctl('remote','rename').onclick=()=>remoteRename(selected('remote'));
+  ctl('remote','move').onclick=()=>remoteMove(selected('remote'));
+  ctl('remote','remove').onclick=()=>remoteRemove(selected('remote'));
   async function refreshBoth(){
     const results=await Promise.allSettled(['local','remote'].map(s=>refresh(s,panes[s].path)));
     const errors=results.filter(x=>x.status==='rejected');if(errors.length)throw Error(errors.map(x=>String(x.reason)).join(' ; '));
@@ -161,7 +246,8 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   f('#sftp-upload-selected').onclick=()=>startTransfer('local',selected('local'));
   f('#sftp-download-selected').onclick=()=>startTransfer('remote',selected('remote'));
   f('#sftp-upload').onclick=async()=>{if(working)return;try{const paths=await pickFile({multiple:true,directory:false,title:'Sélectionner les fichiers à envoyer'});if(!paths)return;startTransfer('local',(Array.isArray(paths)?paths:[paths]).map(path=>({path,name:path.split('/').at(-1)})));}catch(e){notify(String(e),true)}};
-  function openEditor(e){if(working)return;if(dirty&&!confirm('Abandonner les modifications précédentes ?'))return;op(async()=>{const doc=await invoke('sftp_read_text',{...args(),path:e.path});edit={path:e.path,revision:doc.revision};dirty=false;f('#remote-editor').hidden=false;f('#editor-name').textContent=e.path;f('#editor-content').value=doc.text;f('#editor-result').textContent='';lineCount();f('#editor-content').focus();f('#remote-editor').scrollIntoView({block:'nearest'});});}
+  async function loadEditor(e){const doc=await invoke('sftp_read_text',{...args(),path:e.path});edit={path:e.path,revision:doc.revision};dirty=false;f('#remote-editor').hidden=false;f('#editor-name').textContent=e.path;f('#editor-content').value=doc.text;f('#editor-result').textContent='';lineCount();f('#editor-content').focus();f('#remote-editor').scrollIntoView({block:'nearest'});}
+  function openEditor(e){if(working)return;if(dirty&&!confirm('Abandonner les modifications précédentes ?'))return;op(()=>loadEditor(e));}
   function lineCount(){f('#editor-lines').textContent=f('#editor-content').value.split('\n').length+' lignes'+(dirty?' · Modifié':'')}
   f('#editor-content').oninput=()=>{dirty=true;lineCount();};
   f('#editor-content').onkeydown=e=>{if(e.ctrlKey&&e.key==='s'){e.preventDefault();f('#editor-save').click()}if(e.key==='Tab'){e.preventDefault();const t=e.target;t.setRangeText('  ',t.selectionStart,t.selectionEnd,'end');dirty=true;lineCount()}};

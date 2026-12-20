@@ -53,14 +53,16 @@ pub struct Config {
     pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
     pub font_size: u16, pub language: String,
     pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
+    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false }
+        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new() }
     }
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        if !matches!(self.vault_idle_minutes,0|5|15|30|60) || self.cloud_url.len()>2048 || self.cloud_username.len()>200 { return Err("Préférences du coffre ou du cloud invalides".into()); }
         if self.hosts.len() > 10000 || self.workspaces.len() > 1000 { return Err("Configuration trop volumineuse".into()); }
         if !(10..=24).contains(&self.font_size) { return Err("Taille de police invalide".into()); }
         let mut ids = std::collections::HashSet::new();
@@ -156,6 +158,7 @@ struct Session {
 #[derive(Clone, Default)]
 pub struct Sessions { inner: Arc<Mutex<HashMap<String, Arc<Session>>>> }
 impl Sessions {
+    pub fn is_empty(&self)->Result<bool>{Ok(self.inner.lock().map_err(err)?.is_empty())}
     pub fn open(&self, req: SessionRequest, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
         self.open_with_credential(req, None, sink)
     }
@@ -278,3 +281,5 @@ pub mod desktop;
 pub mod updates;
 
 pub mod auth;
+
+pub mod cloud;

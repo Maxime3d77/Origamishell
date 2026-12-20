@@ -25,7 +25,7 @@ export function mountVault({isDesktop,notify,activeTab}) {
         <label>Secret révélé temporairement<textarea id="vault-revealed" readonly rows="4" spellcheck="false"></textarea></label>
         <div class="vault-toolbar"><button class="secondary-btn" id="vault-hide">Masquer</button></div>
       </section>
-      <p class="vault-hint">Verrouillage automatique après cinq minutes sans utilisation du coffre. Les comptes peuvent être associés aux connexions SSH. Les clés privées protégées par phrase secrète nécessitent encore le mode manuel.</p>
+      <p class="vault-hint"><span id="vault-idle-hint"></span> Les comptes peuvent être associés aux connexions SSH. Les clés privées protégées par phrase secrète nécessitent encore le mode manuel.</p>
     </section>
     <p id="vault-error" class="form-error" role="alert"></p>
   </div>`;
@@ -43,6 +43,7 @@ export function mountVault({isDesktop,notify,activeTab}) {
     $('#vault-confirm-label').hidden=status.exists;$('#vault-confirm').required=!status.exists;
     $('#vault-auth-submit').textContent=status.exists?'Déverrouiller':'Créer le coffre';
     $('#vault-master').minLength=status.exists?1:12;
+    const minutes=status.idle_minutes??30;$('#vault-idle-hint').textContent=minutes===0?'Verrouillage à la fermeture ou manuellement.':'Verrouillage automatique après '+minutes+' minutes sans utilisation du coffre.';
     if(!status.unlocked)clearSensitive();
   }
   async function refresh(loadEntries=true){

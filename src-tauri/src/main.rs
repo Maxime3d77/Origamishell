@@ -1,9 +1,9 @@
-use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates};
+use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates, cloud};
 use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
 
-struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>> }
+struct AppState { sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>>, pending_restore: Arc<Mutex<Option<origamishell_core::vault::PreparedRestore>>> }
 #[tauri::command]
 fn load_config(state: State<AppState>) -> Result<Config, String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
@@ -12,7 +12,8 @@ fn load_config(state: State<AppState>) -> Result<Config, String> {
 #[tauri::command]
 fn save_config(state: State<AppState>, config: Config) -> Result<(), String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
-    origamishell_core::save_config(&state.config_path, &config)
+    origamishell_core::save_config(&state.config_path, &config)?;
+    state.vault.lock().map_err(|e|e.to_string())?.set_idle_minutes(config.vault_idle_minutes)
 }
 #[tauri::command]
 async fn session_open(state: State<'_, AppState>, request: SessionRequest, output: Channel<TerminalEvent>) -> Result<(), String> {
@@ -130,6 +131,76 @@ async fn sftp_mkdir(state:State<'_,AppState>,session_id:String,path:String)->Res
     conn.finish().await;result
 }
 #[tauri::command]
+async fn sftp_create_file(state:State<'_,AppState>,session_id:String,path:String)->Result<(),String>{
+    let control=state.sessions.remote(&session_id)?;let conn=control.sftp().await?;
+    let result=tokio::time::timeout(Duration::from_secs(30),remote::create_file(&conn.client,&path)).await.map_err(|_|"Délai SFTP dépassé".to_string())?;
+    conn.finish().await;result
+}
+#[tauri::command]
+async fn sftp_remove(state:State<'_,AppState>,session_id:String,path:String)->Result<(),String>{
+    let control=state.sessions.remote(&session_id)?;let conn=control.sftp().await?;
+    let result=tokio::time::timeout(Duration::from_secs(30),remote::remove(&conn.client,&path)).await.map_err(|_|"Délai SFTP dépassé ; vérifiez si le fichier existe".to_string())?;
+    conn.finish().await;result
+}
+#[tauri::command]
+async fn sftp_rename(state:State<'_,AppState>,session_id:String,source:String,destination:String)->Result<(),String>{
+    state.sessions.remote(&session_id)?.rename(&source,&destination).await
+}
+#[tauri::command]
+async fn cloud_backup(state:State<'_,AppState>,url:String,username:String,password:String,remember:bool)->Result<cloud::BackupResult,String>{
+    let config={
+        let _lock=state.config_lock.lock().map_err(|e|e.to_string())?;
+        origamishell_core::load_config(&state.config_path)?
+    };
+    let vault=state.vault.clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        let url=cloud::normalize_url(&url)?;
+        let (credential,snapshot)={
+            let mut v=vault.lock().map_err(|e|e.to_string())?;
+            let supplied=!password.is_empty();
+            let password=if supplied{password}else{v.nextcloud_password(&url,&username)?.to_string()};
+            let credential=cloud::SavedCredential{url,username,password};
+            cloud::validate_credential(&credential)?;
+            if remember&&supplied{v.remember_nextcloud(&credential)?;}
+            let snapshot=v.snapshot(&config)?;
+            (credential,snapshot)
+        };
+        cloud::upload(&credential,&snapshot)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn cloud_prepare_restore(state:State<'_,AppState>,url:String,username:String,password:String,filename:String,master:String)->Result<cloud::RestoreResult,String>{
+    let vault=state.vault.clone();let pending=state.pending_restore.clone();
+    *pending.lock().map_err(|e|e.to_string())?=None;
+    let dir=state.config_path.parent().ok_or("Dossier de configuration introuvable")?.to_owned();
+    tauri::async_runtime::spawn_blocking(move||{
+        let url=cloud::normalize_url(&url)?;
+        let password=if password.is_empty(){vault.lock().map_err(|e|e.to_string())?.nextcloud_password(&url,&username)?.to_string()}else{password};
+        let credential=cloud::SavedCredential{url,username,password};
+        let encrypted=cloud::download(&credential,&filename)?;
+        let prepared=Vault::restore_to_folder(&encrypted,master,&dir)?;
+        let folder=prepared.folder.to_string_lossy().into_owned();
+        *pending.lock().map_err(|e|e.to_string())?=Some(prepared);
+        Ok(cloud::RestoreResult{folder,config_dir:dir.to_string_lossy().into_owned()})
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+fn cloud_apply_restore(state:State<AppState>)->Result<String,String>{
+    if !state.sessions.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
+        return Err("Fermez toutes les sessions et terminez les transferts avant la restauration.".into())
+    }
+    let _config_lock=state.config_lock.lock().map_err(|e|e.to_string())?;
+    let mut pending=state.pending_restore.lock().map_err(|e|e.to_string())?;
+    let prepared=pending.as_ref().ok_or("Aucune sauvegarde vérifiée à restaurer")?;
+    let result=state.vault.lock().map_err(|e|e.to_string())?.apply_restore(&state.config_path,prepared)?;
+    *pending=None;
+    Ok(result.to_string_lossy().into_owned())
+}
+#[tauri::command]
+fn cloud_forget(state:State<AppState>)->Result<(),String>{
+    state.vault.lock().map_err(|e|e.to_string())?.remove("origami-nextcloud-v1")
+}
+#[tauri::command]
 async fn sftp_read_text(state:State<'_,AppState>,session_id:String,path:String)->Result<remote::TextFile,String>{
     let control=state.sessions.remote(&session_id)?;
     let conn=control.sftp().await?;
@@ -202,17 +273,19 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let config_path = app.path().app_config_dir()?.join("config.json");
-            let vault=Arc::new(Mutex::new(Vault::new(config_path.with_file_name("vault.json"))));
+            let mut initial_vault=Vault::new(config_path.with_file_name("vault.json"));
+            if let Ok(config)=origamishell_core::load_config(&config_path){let _=initial_vault.set_idle_minutes(config.vault_idle_minutes);}
+            let vault=Arc::new(Mutex::new(initial_vault));
             let weak=Arc::downgrade(&vault);
             std::thread::spawn(move||loop{
                 std::thread::sleep(std::time::Duration::from_secs(10));
                 let Some(v)=weak.upgrade() else{break;};
                 if let Ok(mut guard)=v.lock(){guard.expire();};
             });
-            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)) });
+            app.manage(AppState { sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, sftp_remove, sftp_rename, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) { let state=window.state::<AppState>(); state.sessions.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
         })

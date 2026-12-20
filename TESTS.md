@@ -63,3 +63,11 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - Tests Rust ciblés : sélection d'une release compatible, propriété exacte du paquet DEB, construction de la commande d'installation sans shell, contrôle SHA-256, statut configuré du paquet, métadonnées d’un vrai paquet de test et remplacement atomique AppImage (7 réussis).
 - Vérification du paquet v0.4.4 publié : SHA-256 GitHub conforme, métadonnées `Package: origami-shell`, `Version: 0.4.4`, `Architecture: amd64`, exécutable `/usr/bin/origamishell`.
 - Tests JavaScript (9 réussis), build Vite et navigateur avec API Tauri simulée (DEB, AppImage, autorisation refusée, action de redémarrage) réussis. Une installation APT avec élévation de privilèges et un redémarrage réel de l'application doivent être validés sur un poste Linux de recette muni d'un agent Polkit. Les contrôles locaux ne modifient pas les paquets du système.
+
+
+## 0.4.6
+
+- Test réel sur le serveur SFTP OpenSSH local : création sans écrasement, déplacement SFTP v3, refus d'une destination existante, suppression de fichier/dossier vide et refus de suppression d'un dossier non vide.
+- Tests Rust : validation du délai de verrouillage, sauvegarde chiffrée, rejet du mauvais mot de passe et de l'archive altérée, récupération avec copie de l'état précédent, association du compte Nextcloud à son adresse exacte et validation des paramètres WebDAV.
+- Tests JavaScript et build Vite réussis ; navigateur avec commandes Tauri simulées : clic droit, edit/save, renommage, déplacement, suppression, création de fichier, préférence du coffre, sauvegarde et restauration Nextcloud.
+- Le serveur Nextcloud réel, les autorisations de fichiers sur un serveur distant et la compilation desktop finale restent à valider. L'environnement local bloque le bind de sockets Unix ; les deux tests d'authentification correspondants sont explicitement désactivés localement, mais exécutés dans GitHub Actions.

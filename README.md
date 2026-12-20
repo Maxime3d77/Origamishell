@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.5-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.6-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,15 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.6-alpha — gestion SFTP et sauvegarde Nextcloud
+
+- Dans le panneau distant du gestionnaire SFTP : barre d'actions et menu contextuel (clic droit) pour créer un fichier/dossier, éditer, renommer, déplacer et supprimer. Le déplacement utilise la requête SFTP v3 standard, qui refuse une destination existante ; il se fait sur le même serveur. Les suppressions sont confirmées et les dossiers non vides sont refusés. Édition de texte UTF-8 jusqu’à 1 Mio, sauvegarde de l'ancien contenu et contrôle de conflit.
+- Délai du coffre réglable dans **Préférences → Général** : 5, 15, 30, 60 minutes ou uniquement à la fermeture. Par défaut : 30 minutes sans utilisation du coffre. Un verrouillage manuel reste possible.
+- **Préférences → Sauvegarde cloud** : sauvegarde à la demande sur Nextcloud via WebDAV HTTPS. Créez un dossier dans Nextcloud, indiquez son URL WebDAV (ex. `https://cloud.example.org/remote.php/dav/files/demo/OrigamiShell`), le compte et un mot de passe d'application généré dans Nextcloud. Celui-ci peut être mémorisé dans le coffre et est lié à l'URL et au compte exacts.
+- Chaque sauvegarde `.osb` est une nouvelle version (pas d'écrasement demandé), chiffrée avec la clé du coffre (Argon2id et XChaCha20-Poly1305, nonce indépendant et domaine d'authentification distinct). Elle contient la configuration et le coffre chiffré. Le mot de passe d'application n'est jamais passé en argument de curl. Certificat TLS vérifié ; pas de redirection HTTP.
+- Restauration : saisissez le nom du fichier `.osb` et le mot de passe maître utilisé lors de sa création. Le logiciel vérifie l'archive, prépare ses fichiers dans un dossier privé et propose de les appliquer après confirmation et fermeture des sessions. Une copie des fichiers locaux précédents est conservée.
+- Sauvegarde ponctuelle et restauration, **pas encore de synchronisation bidirectionnelle ni de planification automatique**. Aucun fichier actif du coffre n'est partagé en écriture. Les clés SSH uniquement référencées par un chemin local ne sont pas incluses, seules les clés réellement enregistrées dans le coffre le sont. Utilisez des comptes de recette avant de sauvegarder des accès sensibles.
 
 ## Nouveautés 0.4.5-alpha — mise à jour en un clic
 
@@ -115,7 +124,7 @@ L'explorateur, l'éditeur et les outils distants nécessitent une session SSH ou
 
 - Coffre-fort local : mots de passe, clés SSH privées et notes.
 - Mot de passe maître (12 caractères minimum), Argon2id (64 MiB, 3 itérations, 1 voie), XChaCha20-Poly1305, sel et nonce aléatoires.
-- Verrouillage manuel et automatique après cinq minutes sans utilisation.
+- Verrouillage manuel et automatique réglable (30 minutes par défaut).
 - Révélation volontaire et temporaire ; insertion manuelle du mot de passe dans une session SSH en cours, sans retour à la ligne.
 - Enregistrement atomique dans `vault.json` (permissions 0600), détection des modifications du fichier et d'une authentification invalide.
 
@@ -186,7 +195,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 
 ## Sécurité / limites de l'alpha
 
-- Le coffre-fort chiffré local est disponible. La prise en charge des clés protégées par phrase secrète, la synchronisation Nextcloud et les signatures indépendantes des mises à jour restent **non implémentées** dans cette version.
+- Le coffre-fort chiffré local est disponible. La prise en charge des clés protégées par phrase secrète, la synchronisation Nextcloud bidirectionnelle et les signatures indépendantes des mises à jour restent **non implémentées** dans cette version.
 - OpenSSH utilise les réglages utilisateur et son fichier known_hosts. La vérification des empreintes est imposée en mode interactif ; vérifier l'empreinte auprès de l'administrateur avant d'accepter un serveur.
 - Les données reçues sont affichées par xterm.js et ne sont jamais interprétées comme du HTML.
 - Aucun historique de saisie n'est enregistré par OrigamiShell ; le shell distant peut enregistrer son propre historique.
@@ -199,7 +208,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 
 - 0.3 : SFTP graphique, édition distante, supervision, multiserveur, couleur intelligente.
 - 0.4 : gestionnaire de fichiers à deux panneaux, transferts d'arborescences, file et progression.
-- 0.5 : synchronisation Nextcloud/WebDAV chiffrée, gestion des conflits et import/export.
+- 0.5 : synchronisation Nextcloud/WebDAV bidirectionnelle, gestion des conflits et planification des sauvegardes.
 - 0.6 : clés protégées par phrase secrète, bastions et tunnels, commandes enregistrées.
 - 0.9 : signature indépendante des mises à jour GitHub, tests multi-distributions, version anglaise.
 

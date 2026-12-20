@@ -31,7 +31,7 @@ export function semanticPalette(key){
   const t=THEMES[resolveTheme(key)];
   return {error:t.red,warning:t.yellow,success:t.green,root:t.magenta,user:t.cyan,address:t.blue,comment:t.brightBlack};
 }
-export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false,crt_effects:false}; }
+export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false,crt_effects:false,vault_idle_minutes:30,cloud_url:"",cloud_username:""}; }
 export function validateHost(host) {
   if (!host.name.trim()) return 'Le nom est obligatoire.';
   if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse SSH invalide.';
