@@ -77,3 +77,9 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - 11 tests JavaScript réussis : détection du langage par extension ou shebang, commentaire et décommentaire de sélections multilignes Bash, Perl, Python, JS, Rust et SQL, tests précédents. Build Vite réussi.
 - 22 tests Rust signalés réussis, dont ouverture avec clé dérivée correcte/refus de la mauvaise clé, validation des origines Login Flow v2 et écriture/lecture de plusieurs snapshots dans un dossier. Les deux tests de sockets Unix sont bypassés localement via `ORIGAMISHELL_SKIP_SOCKET_TESTS=1` et restent activés en CI.
 - À valider sur un poste Linux graphique : nouvelle fenêtre native, fermeture avec modifications, service Secret Service sur plusieurs bureaux et récupération après redémarrage, autorisation Nextcloud avec SSO/MFA réel. La construction des binaires natifs est effectuée en CI (GTK/WebKitGTK indisponibles localement).
+
+
+## 0.4.8
+
+- Tests ciblés Rust : liens de dossiers Nextcloud par ID, correspondance d'un dossier WebDAV et rejet d'un fichier, identifiant incorrect, résultat hors espace personnel ou chemin dangereux. Tests précédents de sauvegarde et origine Login Flow conservés.
+- Tests JavaScript et Vite réussis. L'autorisation SSO et la résolution du dossier sur un vrai serveur Nextcloud restent à valider.

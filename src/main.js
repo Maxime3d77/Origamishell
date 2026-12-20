@@ -48,7 +48,7 @@ let config=defaultConfig(), configReady=false, configSaving=Promise.resolve(), a
 const tabs=new Map();
 const app=$('#app');
 app.innerHTML=`
-<header class="topbar"><div class="brand"><img alt="" src="${logo}"><div><strong>Origami<span>Shell</span></strong><small>SSH · SFTP · TERMINAL</small></div></div><div class="top-separator"></div><div id="top-actions" class="top-actions"></div><div class="top-right"><span id="save-state" class="save-state">Initialisation…</span><button id="update-indicator" class="update-indicator" hidden></button><span class="version">v0.4.7 alpha</span><div id="settings-button"></div></div></header>
+<header class="topbar"><div class="brand"><img alt="" src="${logo}"><div><strong>Origami<span>Shell</span></strong><small>SSH · SFTP · TERMINAL</small></div></div><div class="top-separator"></div><div id="top-actions" class="top-actions"></div><div class="top-right"><span id="save-state" class="save-state">Initialisation…</span><button id="update-indicator" class="update-indicator" hidden></button><span class="version">v0.4.8 alpha</span><div id="settings-button"></div></div></header>
 <div class="layout"><aside class="rail" id="rail"></aside><aside class="sidebar"><div class="sidebar-heading"><h2 id="sidebar-title">Connexions</h2><div id="new-side"></div></div><div class="searchbox">${icon('search')}<input id="host-search" placeholder="Rechercher un serveur…" autocomplete="off"></div><div id="server-list" class="server-list"></div><div class="sidebar-footer"><div class="privacy">${icon('shield')}<div><strong>Mode local</strong><small>Aucune télémétrie</small></div></div></div></aside>
 <main class="main"><div class="tabsbar"><div id="tabs" class="tabs"></div><div id="tab-actions" class="tab-actions"></div></div><div id="content" class="content"><section id="welcome" class="welcome"><div class="welcome-inner"><div class="kicker"><span class="statusdot"></span> ESPACE DE TRAVAIL</div><h1>Votre infrastructure,<br><em>à portée de terminal.</em></h1><p>Connectez vos serveurs, organisez vos sessions et retrouvez vos outils dans un seul espace.</p><div id="welcome-actions" class="cards"></div><div class="welcome-tip">${icon('shield')} OpenSSH natif · Empreintes SSH · Coffre-fort local</div></div></section><div id="panels" class="panels" hidden></div></div><footer class="statusbar"><div><span class="statusdot" id="status-dot"></span><span id="status-text">Prêt</span></div><div><span id="session-count">0 session</span><span>UTF-8</span><span>Linux</span></div></footer></main></div>
 <dialog id="host-dialog"><form id="host-form"><div class="dialog-head"><div><h2 id="form-title">Nouvelle connexion</h2><p>Associez un compte du coffre-fort ou utilisez OpenSSH manuellement.</p></div><button type="button" class="icon-btn dialog-close" aria-label="Fermer">${icon('x')}</button></div><input id="host-id" type="hidden"><div class="fields"><label>Nom<input id="name" required maxlength="200" placeholder="Serveur de production"></label><label>Adresse / DNS<input id="address" required maxlength="253" placeholder="serveur.example.org"></label><label>Authentification<select id="vault-account"><option value="">Manuelle / clé locale</option></select><small id="vault-account-hint">Sélectionnez un compte enregistré dans votre coffre-fort.</small></label><button type="button" class="secondary-btn" id="host-unlock-vault" hidden>Déverrouiller le coffre-fort</button><div class="form-grid"><label>Utilisateur<input id="username" required value="root"></label><label>Port<input id="port" type="number" min="1" max="65535" required value="22"></label></div><div class="form-grid"><label>Groupe<input id="group" placeholder="Production"></label><label>Environnement<select id="environment"><option value="">Aucun</option><option value="production">Production</option><option value="staging">Préproduction</option><option value="development">Développement</option></select></label></div><label>Thème du terminal<select id="terminal-theme"></select><small>Ce choix ne modifie que le terminal de cette connexion.</small></label><label id="local-identity-label">Chemin de clé SSH (optionnel)<input id="identity" placeholder="/home/user/.ssh/id_ed25519"><small>Le fichier reste sur votre machine. Laissez vide pour utiliser OpenSSH et ssh-agent.</small></label><p class="form-error" id="form-error" role="alert"></p></div><div class="dialog-actions"><button type="button" id="delete-host" class="danger-btn">Supprimer</button><button type="button" class="secondary-btn dialog-close">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form></dialog>
@@ -62,13 +62,16 @@ app.innerHTML=`
     <label>Dossier de sauvegarde<div class="cloud-path"><input id="cloud-folder" placeholder="/home/utilisateur/Nextcloud/OrigamiShell"><button id="cloud-folder-pick" class="secondary-btn" type="button">Parcourir…</button></div><small>Choisissez un dossier existant : Nextcloud Desktop, Syncthing ou autre client. Le client cloud assure la synchronisation.</small></label>
   </section>
   <section id="cloud-nextcloud-fields" class="cloud-fields">
-    <label>Adresse du serveur Nextcloud<input id="cloud-server" type="url" placeholder="https://cloud.example.org"></label>
+    <label>Adresse Nextcloud ou lien du dossier<input id="cloud-server" type="url" maxlength="4096" placeholder="https://cloud.example.org/apps/files/personal/12345"><small>Collez le lien du dossier depuis votre navigateur. Avec la seule adresse du serveur, un dossier OrigamiShell sera créé.</small></label>
     <div class="cloud-actions"><button type="button" class="primary-btn" id="cloud-sso">Autoriser dans le navigateur (SSO / MFA)</button><button type="button" class="secondary-btn" id="cloud-sso-cancel" hidden>Annuler</button></div>
-    <small>Connectez-vous avec votre méthode habituelle puis autorisez OrigamiShell. Un mot de passe d’application dédié est enregistré dans votre coffre.</small>
-    <label>URL HTTPS WebDAV du dossier<input id="cloud-url" type="url" maxlength="2048" placeholder="https://cloud.example.org/remote.php/dav/files/utilisateur/OrigamiShell"></label>
-    <label>Utilisateur Nextcloud<input id="cloud-user" maxlength="200" autocomplete="off"></label>
-    <label>Mot de passe d’application (configuration manuelle)<input type="password" id="cloud-password" maxlength="1024" autocomplete="off" placeholder="Laissez vide après autorisation"></label>
-    <label class="setting-check"><input id="cloud-remember" type="checkbox" checked> Mémoriser le mot de passe d’application dans le coffre chiffré</label>
+    <small>Après autorisation, OrigamiShell récupère automatiquement l'adresse WebDAV du dossier. Aucun identifiant ni mot de passe à saisir ici.</small>
+    <p id="cloud-connected" class="remote-message" hidden></p>
+    <details class="cloud-manual"><summary>Configuration WebDAV manuelle (avancée)</summary>
+      <label>URL HTTPS WebDAV du dossier<input id="cloud-url" type="url" maxlength="2048" placeholder="https://cloud.example.org/remote.php/dav/files/utilisateur/OrigamiShell"><small>Ce champ attend une URL WebDAV, pas un lien du navigateur. Pour un lien Fichiers, utilisez le champ SSO ci-dessus.</small></label>
+      <label>Utilisateur Nextcloud<input id="cloud-user" maxlength="200" autocomplete="off"></label>
+      <label>Mot de passe d’application<input type="password" id="cloud-password" maxlength="1024" autocomplete="off" placeholder="Laissez vide après autorisation"></label>
+      <label class="setting-check"><input id="cloud-remember" type="checkbox" checked> Mémoriser le mot de passe d’application dans le coffre chiffré</label>
+    </details>
     <button type="button" class="secondary-btn" id="cloud-forget">Oublier l’autorisation locale</button>
   </section>
   <div class="cloud-actions"><button type="button" class="primary-btn" id="cloud-backup">Créer une sauvegarde chiffrée</button></div>
@@ -234,13 +237,14 @@ let cloudBusy=false,cloudLoginRunning=false,cloudLoginGeneration=0;
 function cloudInput(){
   const url=$('#cloud-url').value.trim().replace(/\/+$/,'');
   const username=$('#cloud-user').value.trim();
-  if(!url.startsWith('https://')||!username)throw Error('Indiquez l’URL WebDAV HTTPS et l’utilisateur Nextcloud.');
+  if(!url.startsWith('https://')||!url.includes('/remote.php/dav/files/')||!username)throw Error('Autorisez d’abord Nextcloud avec le bouton SSO, ou configurez une véritable URL WebDAV dans les options avancées.');
   return {url,username};
 }
 function cloudStatus(text,error=false){const e=$('#cloud-result');e.textContent=text;e.classList.toggle('form-error',error);}
 function loadCloudSettings(){
   $('#cloud-mode').value=config.cloud_mode||'nextcloud';$('#cloud-folder').value=config.cloud_folder||'';$('#cloud-url').value=config.cloud_url||'';$('#cloud-user').value=config.cloud_username||'';
-  $('#cloud-server').value=(config.cloud_url||'').split('/remote.php/dav/')[0];renderCloudMode();
+  $('#cloud-server').value=config.cloud_login_url||(config.cloud_url||'').split('/remote.php/dav/')[0];
+  const connected=$('#cloud-connected');connected.hidden=!(config.cloud_url||'').includes('/remote.php/dav/files/');connected.textContent=connected.hidden?'':'Destination configurée : '+config.cloud_url+' · '+config.cloud_username;renderCloudMode();
 }
 function renderCloudMode(){
   const folder=$('#cloud-mode').value==='folder';$('#cloud-folder-fields').hidden=!folder;$('#cloud-nextcloud-fields').hidden=folder;$('#cloud-restore-pick').hidden=!folder;
@@ -272,8 +276,9 @@ $('#cloud-sso').onclick=()=>cloudOperation(async()=>{
       await new Promise(resolve=>setTimeout(resolve,3000));if(generation!==cloudLoginGeneration)return;
       const r=await invoke('cloud_login_poll');if(generation!==cloudLoginGeneration)return;
       if(r.pending)continue;
-      config.cloud_mode='nextcloud';config.cloud_url=r.url;config.cloud_username=r.username;loadCloudSettings();await persistCloud();
-      cloudStatus('OrigamiShell autorisé. Le dossier OrigamiShell est prêt à recevoir les sauvegardes.');notify('Connexion Nextcloud autorisée.');return;
+      const loginUrl=new URL(base);loginUrl.search='';loginUrl.hash='';
+      config.cloud_mode='nextcloud';config.cloud_url=r.url;config.cloud_username=r.username;config.cloud_login_url=loginUrl.href.replace(/\/$/,'');loadCloudSettings();await persistCloud();
+      cloudStatus('OrigamiShell autorisé. Le dossier sélectionné est prêt à recevoir les sauvegardes.');notify('Connexion Nextcloud autorisée.');return;
     }
   }finally{cloudLoginRunning=false;$('#cloud-sso-cancel').hidden=true;}
 });
@@ -287,6 +292,7 @@ $('#cloud-backup').onclick=()=>cloudOperation(async()=>{
     cloudStatus('Sauvegarde chiffrée enregistrée :\n'+r.filename+'\nVotre client cloud la synchronisera.');notify('Sauvegarde terminée.');return;
   }
   const target=cloudInput(),remember=$('#cloud-remember').checked;
+  if(config.cloud_url!==target.url||config.cloud_username!==target.username)config.cloud_login_url="";
   config.cloud_url=target.url;config.cloud_username=target.username;await persistCloud();
   cloudStatus('Chiffrement et envoi en cours…');
   let password=$('#cloud-password').value;$('#cloud-password').value='';

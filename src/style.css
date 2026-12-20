@@ -117,3 +117,8 @@
 .cloud-path{display:flex;gap:8px;align-items:center}
 .cloud-path input{min-width:0;flex:1}
 .cloud-path button{flex:none}
+
+.cloud-manual{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface2)}
+.cloud-manual summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
+.cloud-manual[open] summary{margin-bottom:12px}.cloud-manual label{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}.cloud-manual .setting-check{flex-direction:row;align-items:center;margin-bottom:0}
+#cloud-connected{overflow-wrap:anywhere}

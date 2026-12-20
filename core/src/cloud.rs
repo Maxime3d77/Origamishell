@@ -115,7 +115,7 @@ pub fn download(credential:&SavedCredential,filename:&str)->Result<Vec<u8>>{
 }
 // Nextcloud Login Flow v2. The browser handles SSO/MFA; only the poll token and
 // resulting application credential are handled by the native backend.
-pub struct LoginFlow{token:Zeroizing<String>,endpoint:String,origin:String,started:Instant}
+pub struct LoginFlow{token:Zeroizing<String>,endpoint:String,origin:String,started:Instant,folder_id:Option<u64>}
 #[derive(Deserialize)]struct LoginInit{poll:PollInit,login:String}
 #[derive(Deserialize)]struct PollInit{token:String,endpoint:String}
 #[derive(Deserialize,Zeroize,ZeroizeOnDrop)]
@@ -136,16 +136,39 @@ pub fn normalize_base(base:&str)->Result<String>{
     origin(value)?;
     Ok(value.into())
 }
+/// A Files UI link identifies a resource by ID, not by its DAV path.
+fn login_target(input:&str)->Result<(String,Option<u64>)>{
+    let value=input.trim();
+    if value.len()>4096||value.chars().any(|c|c.is_control()||c.is_whitespace()||c=='\\'){return Err("Adresse Nextcloud invalide".into())}
+    let path=value.split(['?','#']).next().unwrap_or("").trim_end_matches('/');
+    origin(path)?;
+    for marker in ["/index.php/apps/files/personal/","/index.php/apps/files/files/","/apps/files/personal/","/apps/files/files/","/index.php/f/","/f/"]{
+        if let Some((base,id))=path.split_once(marker){
+            let id=id.parse::<u64>().ok().filter(|n|*n>0).ok_or("Le lien Fichiers ne contient pas un identifiant de dossier valide.")?;
+            return Ok((normalize_base(base)?,Some(id)))
+        }
+    }
+    for marker in ["/index.php/apps/files","/apps/files"]{
+        if let Some((base,rest))=path.split_once(marker){
+            if rest.is_empty(){return Ok((normalize_base(base)?,None))}
+            return Err("Lien Fichiers non reconnu. Ouvrez le dossier puis copiez son adresse complète.".into())
+        }
+    }
+    if value.contains('?')||value.contains('#'){return Err("Indiquez l’adresse HTTPS du serveur ou un lien de dossier Nextcloud.".into())}
+    Ok((normalize_base(path)?,None))
+}
+
 fn encode_segment(value:&str)->String{
     let mut out=String::new();
     for b in value.bytes(){if b.is_ascii_alphanumeric()||b"-._~".contains(&b){out.push(b as char)}else{out.push_str(&format!("%{b:02X}"))}}
     out
 }
-fn curl_small(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredential>,ocs:bool)->Result<(u16,Zeroizing<Vec<u8>>)>{
+fn curl_small(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredential>,ocs:bool,xml:Option<&str>)->Result<(u16,Zeroizing<Vec<u8>>)>{
     if ocs{origin(url.strip_suffix("?format=json").ok_or("Requête OCS invalide")?)?;}else{origin(url)?;}
     let mut curl=Command::new("/usr/bin/curl");
     curl.args(["-q","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","25","--max-filesize","65536","--user-agent","OrigamiShell","--write-out","%{http_code}","--request",method,"--url",url]);
     if ocs{curl.args(["--header","OCS-APIRequest: true","--header","Accept: application/json"]);}
+    if let Some(body)=xml{curl.args(["--header","Content-Type: application/xml; charset=utf-8","--data-binary",body]);}
     let auth_data=auth.map(auth_config).transpose()?;
     if auth.is_some(){curl.args(["--config","-","--basic"]);}
     if input.is_some(){curl.args(["--data-urlencode","token@-"]);}
@@ -169,20 +192,72 @@ fn parse_login(base:&str,body:&[u8])->Result<(LoginFlow,String)>{
     if origin(&init.poll.endpoint)?!=expected||origin(&init.login)?!=expected||init.poll.token.is_empty()||init.poll.token.len()>2048||init.poll.token.chars().any(char::is_control){
         return Err("Nextcloud a retourné une autre origine ou un jeton invalide. Indiquez son URL HTTPS publique définitive.".into())
     }
-    Ok((LoginFlow{token:Zeroizing::new(init.poll.token),endpoint:init.poll.endpoint,origin:expected,started:Instant::now()},init.login))
+    Ok((LoginFlow{token:Zeroizing::new(init.poll.token),endpoint:init.poll.endpoint,origin:expected,started:Instant::now(),folder_id:None},init.login))
 }
 pub fn begin_login(base:&str)->Result<LoginFlow>{
-    let base=normalize_base(base)?;
-    let (status,body)=curl_small(&format!("{base}/index.php/login/v2"),"POST",None,None,false)?;
+    let (base,folder_id)=login_target(base)?;
+    let (status,body)=curl_small(&format!("{base}/index.php/login/v2"),"POST",None,None,false,None)?;
     if status!=200{return Err(format!("Impossible d’initier l’autorisation Nextcloud (HTTP {status})."))}
-    let (flow,login)=parse_login(&base,&body)?;
+    let (mut flow,login)=parse_login(&base,&body)?;
+    flow.folder_id=folder_id;
     let mut browser=Command::new("/usr/bin/xdg-open").arg(login).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e|format!("Navigateur système indisponible : {e}"))?;
     std::thread::spawn(move||{let _=browser.wait();});
     Ok(flow)
 }
+fn folder_search_xml(uid:&str,id:u64)->String{
+    // UID is URL-encoded, so XML markup cannot be injected into scope.
+    format!(r#"<d:searchrequest xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:basicsearch><d:select><d:prop><oc:fileid/><d:resourcetype/></d:prop></d:select><d:from><d:scope><d:href>/files/{}</d:href><d:depth>infinity</d:depth></d:scope></d:from><d:where><d:eq><d:prop><oc:fileid/></d:prop><d:literal>{}</d:literal></d:eq></d:where><d:orderby/></d:basicsearch></d:searchrequest>"#,encode_segment(uid),id)
+}
+fn safe_href_segment(segment:&str)->bool{
+    let mut decoded=Vec::new();
+    let mut i=0;
+    let bytes=segment.as_bytes();
+    while i<bytes.len(){
+        if bytes[i]==b'%'{
+            if i+2>=bytes.len(){return false}
+            let Some(a)=(bytes[i+1] as char).to_digit(16) else{return false};
+            let Some(b)=(bytes[i+2] as char).to_digit(16) else{return false};
+            decoded.push((a*16+b) as u8);i+=3;
+        }else{decoded.push(bytes[i]);i+=1;}
+    }
+    !decoded.is_empty()&&decoded.as_slice()!=b"."&&decoded.as_slice()!=b".."&&
+        !decoded.iter().any(|b|b.is_ascii_control()||matches!(b,b'/'|b'\\'))&&std::str::from_utf8(&decoded).is_ok()
+}
+fn resolve_search_folder(server:&str,dav_root:&str,id:u64,xml:&[u8])->Result<String>{
+    let xml=std::str::from_utf8(xml).map_err(|_|"Réponse WebDAV illisible")?;
+    let doc=roxmltree::Document::parse(xml).map_err(|_|"Réponse WebDAV XML invalide")?;
+    let dav="DAV:";
+    let oc="http://owncloud.org/ns";
+    let root=doc.root_element();
+    if !root.has_tag_name((dav,"multistatus")){return Err("Réponse WebDAV inattendue".into())}
+    let expected_origin=origin(server)?;
+    let mut found=Vec::new();
+    for response in root.children().filter(|n|n.has_tag_name((dav,"response"))){
+        let matching_collection=response.children().filter(|n|n.has_tag_name((dav,"propstat"))).any(|stat|{
+            let ok=stat.children().find(|n|n.has_tag_name((dav,"status"))).and_then(|n|n.text())
+                .and_then(|s|s.split_ascii_whitespace().nth(1))==Some("200");
+            let Some(prop)=stat.children().find(|n|n.has_tag_name((dav,"prop"))) else{return false};
+            let correct_id=prop.children().find(|n|n.has_tag_name((oc,"fileid"))).and_then(|n|n.text()).and_then(|s|s.trim().parse::<u64>().ok())==Some(id);
+            let folder=prop.children().find(|n|n.has_tag_name((dav,"resourcetype"))).is_some_and(|n|n.children().any(|c|c.has_tag_name((dav,"collection"))));
+            ok&&correct_id&&folder
+        });
+        if !matching_collection{continue}
+        let href=response.children().find(|n|n.has_tag_name((dav,"href"))).and_then(|n|n.text()).ok_or("Chemin WebDAV absent")?.trim();
+        let uri=if href.starts_with('/')&&!href.starts_with("//"){format!("{expected_origin}{href}")}else{href.to_owned()};
+        if origin(&uri)?!=expected_origin{return Err("Le dossier retourné appartient à une autre origine.".into())}
+        let url=normalize_url(&uri)?;
+        let suffix=url.strip_prefix(dav_root).and_then(|p|p.strip_prefix('/')).ok_or("Le dossier retourné est hors de votre espace personnel.")?;
+        if !suffix.split('/').all(safe_href_segment){return Err("Chemin du dossier WebDAV invalide".into())}
+        found.push(url);
+    }
+    found.sort();found.dedup();
+    if found.len()!=1{return Err(format!("Impossible d’identifier un dossier unique pour le lien {id}. Vérifiez que le lien pointe vers un dossier accessible."))}
+    Ok(found.remove(0))
+}
+
 pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
     if flow.started.elapsed()>=Duration::from_secs(20*60){return Err("Autorisation Nextcloud expirée ; recommencez.".into())}
-    let (status,body)=curl_small(&flow.endpoint,"POST",Some(flow.token.as_bytes()),None,false)?;
+    let (status,body)=curl_small(&flow.endpoint,"POST",Some(flow.token.as_bytes()),None,false,None)?;
     if status==404{return Ok(None)}
     if status!=200{return Err(format!("Autorisation Nextcloud refusée (HTTP {status})."))}
     let result:LoginResult=serde_json::from_slice(&body).map_err(|_|"Réponse d’autorisation Nextcloud invalide")?;
@@ -193,19 +268,55 @@ pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
     // The login name can be an email address. Resolve the real WebDAV user id.
     // Explicit JSON response for the profile endpoint; never add a query to WebDAV credentials.
     let uid_url=format!("{server}/ocs/v2.php/cloud/user?format=json");
-    let (status,body)=curl_small(&uid_url,"GET",None,Some(&credential),true)?;
+    let (status,body)=curl_small(&uid_url,"GET",None,Some(&credential),true,None)?;
     if status!=200{return Err(format!("Impossible d’identifier le dossier WebDAV (HTTP {status})."))}
     let data:serde_json::Value=serde_json::from_slice(&body).map_err(|_|"Réponse du profil Nextcloud invalide")?;
     let uid=data.pointer("/ocs/data/id").and_then(|v|v.as_str()).filter(|v|!v.is_empty()&&v.len()<=200).ok_or("Identifiant WebDAV Nextcloud absent")?;
-    credential.url=format!("{server}/remote.php/dav/files/{}/OrigamiShell",encode_segment(uid));
-    let (status,_)=curl_small(&credential.url,"MKCOL",None,Some(&credential),false)?;
-    if !matches!(status,201|405){return Err(format!("Création du dossier OrigamiShell refusée (HTTP {status}). Créez-le dans Nextcloud Fichiers."))}
+    let dav_root=format!("{server}/remote.php/dav/files/{}",encode_segment(uid));
+    if let Some(id)=flow.folder_id{
+        let body=folder_search_xml(uid,id);
+        let (status,response)=curl_small(&format!("{server}/remote.php/dav/"),"SEARCH",None,Some(&credential),false,Some(&body))?;
+        if status!=207{return Err(format!("Impossible de retrouver le dossier Nextcloud ({id}, HTTP {status}). Vérifiez que vous y avez accès."))}
+        credential.url=resolve_search_folder(&server,&dav_root,id,&response)?;
+    }else{
+        credential.url=format!("{dav_root}/OrigamiShell");
+        let (status,_)=curl_small(&credential.url,"MKCOL",None,Some(&credential),false,None)?;
+        if !matches!(status,201|405){return Err(format!("Création du dossier OrigamiShell refusée (HTTP {status}). Créez-le dans Nextcloud Fichiers."))}
+    }
     Ok(Some(credential))
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn accepts_nextcloud_browser_folder_links(){
+        assert_eq!(login_target("https://cloud.example/apps/files/personal/12345").unwrap(),("https://cloud.example".into(),Some(12345)));
+        assert_eq!(login_target("https://cloud.example/nextcloud/index.php/apps/files/files/42?dir=%2FTest").unwrap(),("https://cloud.example/nextcloud".into(),Some(42)));
+        assert_eq!(login_target("https://cloud.example").unwrap(),("https://cloud.example".into(),None));
+        assert!(login_target("https://cloud.example/apps/files/personal/not-a-folder").is_err());
+        assert!(login_target("https://user@cloud.example/apps/files/personal/42").is_err());
+        assert!(login_target("http://cloud.example/apps/files/personal/42").is_err());
+    }
+    fn search_response(href:&str,id:u64,resource:&str,status:&str)->String{
+        format!(r#"<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:response><d:href>{href}</d:href><d:propstat><d:prop><oc:fileid>{id}</oc:fileid><d:resourcetype>{resource}</d:resourcetype></d:prop><d:status>HTTP/1.1 {status}</d:status></d:propstat></d:response></d:multistatus>"#)
+    }
+    #[test]fn resolves_folder_id_to_its_scoped_dav_path(){
+        let server="https://cloud.example/nextcloud";
+        let root="https://cloud.example/nextcloud/remote.php/dav/files/admin";
+        let path="/nextcloud/remote.php/dav/files/admin/Backup%20SSH";
+        let xml=search_response(path,12345,"<d:collection/>","200 OK");
+        assert_eq!(resolve_search_folder(server,root,12345,xml.as_bytes()).unwrap(),format!("{root}/Backup%20SSH"));
+        for bad in [
+            search_response(path,12346,"<d:collection/>","200 OK"),
+            search_response(path,12345,"","200 OK"),
+            search_response(path,12345,"<d:collection/>","404 Not Found"),
+            search_response("https://evil.example/nextcloud/remote.php/dav/files/admin/backup",12345,"<d:collection/>","200 OK"),
+            search_response("/nextcloud/remote.php/dav/files/other/backup",12345,"<d:collection/>","200 OK"),
+            search_response("/nextcloud/remote.php/dav/files/admin/%2E%2E/backup",12345,"<d:collection/>","200 OK"),
+            search_response("/nextcloud/remote.php/dav/files/admin/%2Fbackup",12345,"<d:collection/>","200 OK"),
+        ]{assert!(resolve_search_folder(server,root,12345,bad.as_bytes()).is_err());}
+        assert!(folder_search_xml("admin",12345).contains("<d:literal>12345</d:literal>"));
+    }
     #[test]fn folder_backup_roundtrip(){
         let folder=tempfile::tempdir().unwrap();
         let data=b"encrypted test bytes";

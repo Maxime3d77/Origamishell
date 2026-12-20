@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8-alpha
+
+- Acceptation des liens Fichiers Nextcloud par ID de dossier dans le parcours SSO.
+- Recherche WebDAV authentifiée du dossier, vérification du type et du périmètre.
+- Configuration WebDAV manuelle séparée et destination résolue affichée.
+
 ## 0.4.7-alpha
 
 - Déverrouillage au démarrage facultatif via le trousseau Linux Secret Service.

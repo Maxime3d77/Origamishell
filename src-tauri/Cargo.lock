@@ -2335,7 +2335,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "origamishell"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "origamishell-core",
  "serde",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "origamishell-core"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -2357,6 +2357,7 @@ dependencies = [
  "getrandom 0.2.17",
  "openssh-sftp-client",
  "portable-pty",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2806,6 +2807,12 @@ name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+
+[[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rustc_version"

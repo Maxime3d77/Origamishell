@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.7-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.8-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,12 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.8-alpha — liens de dossiers Nextcloud
+
+- Le champ SSO accepte la racine HTTPS de Nextcloud ou le lien d'un dossier Fichiers copié depuis le navigateur, par exemple `https://cloud.example.org/apps/files/personal/12345`.
+- Une fois autorisé, le client utilise WebDAV SEARCH sur l'identifiant du dossier dans l'espace du compte authentifié. Une réponse ambiguë, hors de l'espace du compte, ou qui pointe vers un fichier est refusée. Le dossier exact est utilisé sans en créer un autre.
+- Si vous indiquez seulement l'adresse du serveur, le dossier OrigamiShell par défaut est créé comme auparavant. Les champs WebDAV manuels sont repliés dans les options avancées.
 
 ## Nouveautés 0.4.7-alpha — éditeur de code, trousseau Linux et cloud flexible
 

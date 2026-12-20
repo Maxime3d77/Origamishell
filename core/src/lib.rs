@@ -53,16 +53,16 @@ pub struct Config {
     pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
     pub font_size: u16, pub language: String,
     pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
-    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String,
+    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new() }
+        Self { hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new() }
     }
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.vault_idle_minutes,0|5|15|30|60) || self.cloud_url.len()>2048 || self.cloud_username.len()>200 || !matches!(self.cloud_mode.as_str(),"nextcloud"|"folder") || self.cloud_folder.len()>8192 || self.cloud_folder.chars().any(|c|c.is_control()) { return Err("Préférences du coffre ou du cloud invalides".into()); }
+        if !matches!(self.vault_idle_minutes,0|5|15|30|60) || self.cloud_url.len()>2048 || self.cloud_login_url.len()>4096 || self.cloud_login_url.chars().any(|c|c.is_control()||matches!(c,'?'|'#')) || self.cloud_username.len()>200 || !matches!(self.cloud_mode.as_str(),"nextcloud"|"folder") || self.cloud_folder.len()>8192 || self.cloud_folder.chars().any(|c|c.is_control()) { return Err("Préférences du coffre ou du cloud invalides".into()); }
         if self.hosts.len() > 10000 || self.workspaces.len() > 1000 { return Err("Configuration trop volumineuse".into()); }
         if !(10..=24).contains(&self.font_size) { return Err("Taille de police invalide".into()); }
         let mut ids = std::collections::HashSet::new();
