@@ -147,3 +147,5 @@
 .rdp-section[hidden],#rdp-custom-size[hidden]{display:none}
 
 .rdp-engine-info{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+
+.rdp-cert-warning,.rdp-features .rdp-cert-warning{color:#e5a84e;border-color:#956a30;font-weight:600}

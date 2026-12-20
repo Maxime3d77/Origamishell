@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.5.1-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.5.2-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -27,9 +27,13 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
 
+## Nouveautés 0.5.2-alpha — option de certificat RDP
+
+Le sélecteur Certificat du serveur propose une vérification stricte (par défaut), TOFU ou Ignorer le certificat. Le dernier mode transmet explicitement `/cert:ignore` à FreeRDP et ne vérifie plus l’identité du serveur ; risque d’interception des identifiants, même si NLA/TLS reste configuré. Ce réglage est facultatif, propre à chaque profil et accompagné d’une confirmation et d’un avertissement visible. Préférez un certificat valide ou TOFU après vérification de l’empreinte.
+
 ## Nouveautés 0.5.1-alpha — profils RDP avancés et diagnostic
 
-Le numéro de version affiché provient de la version de l’application. Les profils RDP proposent maintenant résolution initiale (fenêtre OrigamiShell, écran ou dimensions personnalisées), profondeur de couleur, clavier, réseau, sélection des écrans, microphone, compression, fond d’écran, notes et session console. La sécurité propose NLA, TLS ou négociation automatique NLA/TLS sans RDP historique. Le certificat reste vérifié.
+Le numéro de version affiché provient de la version de l’application. Les profils RDP proposent maintenant résolution initiale (fenêtre OrigamiShell, écran ou dimensions personnalisées), profondeur de couleur, clavier, réseau, sélection des écrans, microphone, compression, fond d’écran, notes et session console. La sécurité propose NLA, TLS ou négociation automatique NLA/TLS sans RDP historique. Le certificat reste vérifié par défaut.
 
 En cas d’échec, le panneau indique la catégorie d’erreur reconnue par FreeRDP, sans exposer de logs bruts. Le bouton **Mot de passe manuel** permet de vérifier les identifiants sans changer le coffre. Pour un serveur Windows joint à Active Directory, vérifiez l'utilisateur, le domaine, la politique NLA et le certificat ; les codes numériques ne suffisent pas à eux seuls à identifier la cause. Les options de la fenêtre FreeRDP et des redirections restent à tester sur des serveurs réels.
 
@@ -40,7 +44,7 @@ Le formulaire de connexion propose SSH/SFTP ou RDP (port 3389). Les profils RDP 
 - Résolution dynamique à la taille de la fenêtre, si le serveur prend en charge Display Control ; résolution initiale et mise à l'échelle de l'image en alternative.
 - Presse-papiers bidirectionnel configurable, clavier/souris, plein écran, multi-écrans, audio de lecture, reconnexion automatique (trois tentatives).
 - Domaine Active Directory, NLA par défaut ou TLS pour les serveurs compatibles xrdp.
-- Vérification stricte du certificat par défaut ; TOFU explicite en alternative. Aucun mode « ignorer le certificat ».
+- Vérification stricte du certificat par défaut ; TOFU explicite en alternative. Depuis 0.5.2, un mode « ignorer le certificat » est disponible sur choix explicite.
 - Partage facultatif d'un seul dossier local, avec accès en écriture pour le serveur distant. Désactivé par défaut.
 - Le mot de passe du coffre est transmis directement par un pipe privé au processus FreeRDP ; il n'est pas ajouté à la ligne de commande ni écrit dans le profil.
 

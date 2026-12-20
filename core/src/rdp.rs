@@ -49,7 +49,7 @@ impl RdpOptions {
         if !(640..=8192).contains(&self.width) || !(480..=8192).contains(&self.height) {
             return Err("Résolution RDP invalide (640×480 à 8192×8192)".into());
         }
-        if !matches!(self.certificate.as_str(), "strict" | "tofu") || !matches!(self.security.as_str(), "nla" | "tls" | "auto") {
+        if !matches!(self.certificate.as_str(), "strict" | "tofu" | "ignore") || !matches!(self.security.as_str(), "nla" | "tls" | "auto") {
             return Err("Politique de sécurité RDP invalide".into());
         }
         if !self.share_folder.is_empty() && (!Path::new(&self.share_folder).is_absolute() || self.share_folder.len() > 4096 || self.share_folder.chars().any(|c| c.is_control() || c == ',')) {
@@ -98,7 +98,7 @@ fn arguments_for(host: &Host, major: u8) -> Result<Vec<String>> {
     let mut args = vec![format!("/v:{}:{}", address, host.port), format!("/u:{}", host.username),
         format!("/size:{}x{}", opts.width, opts.height),
         "/from-stdin:force".into(),
-        format!("/cert:{}", if opts.certificate == "tofu" { "tofu" } else { "deny" }),
+        format!("/cert:{}", match opts.certificate.as_str() { "tofu" => "tofu", "ignore" => "ignore", _ => "deny" }),
         if opts.clipboard { "+clipboard" } else { "-clipboard" }.into(),
         format!("/t:OrigamiShell — {}", host.name.chars().filter(|c| !c.is_control()).collect::<String>())];
     if opts.security == "auto" { args.push(if major >= 3 { "/sec:rdp:off" } else { "-sec-rdp" }.into()); }
@@ -258,6 +258,19 @@ mod tests {
         assert!(!args.iter().any(|s| s.starts_with("/p:") || s == "/cert:ignore"));
     }
     #[test]
+    fn ignore_certificate_only_if_explicit() {
+        let mut h = host();
+        for major in [2,3] {
+            h.rdp.certificate = "ignore".into();
+            let args = arguments_for(&h,major).unwrap();
+            assert!(args.contains(&"/cert:ignore".into()));
+            assert!(args.contains(&"/sec:nla".into()));
+            assert!(!args.contains(&"/cert:deny".into()));
+            h.rdp.certificate = "strict".into();
+            assert!(!arguments_for(&h,major).unwrap().contains(&"/cert:ignore".into()));
+        }
+    }
+    #[test]
     fn multimon_and_disabled_channels() {
         let mut h = host(); h.rdp.multimon = true; h.rdp.clipboard = false; h.rdp.auto_reconnect = false; h.rdp.security = "tls".into();
         let args = arguments(&h).unwrap();
@@ -265,7 +278,7 @@ mod tests {
             assert!(args.contains(&flag.to_string()));
         }
         assert!(!args.contains(&"/dynamic-resolution".to_string()));
-        h.rdp.certificate = "ignore".into();
+        h.rdp.certificate = "not-a-policy".into();
         assert!(arguments(&h).is_err());
     }
     #[test]

@@ -45,7 +45,9 @@ test('RDP profiles accept Active Directory accounts and safe display defaults',(
  assert.equal(groupedHosts([rdp],'rdp')[0][1].length,1);
  assert.ok(rdp.rdp.clipboard&&rdp.rdp.dynamic_resolution);
  assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,width:1}}));
- assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,certificate:'ignore'}}));
+ assert.equal(rdp.rdp.certificate,'strict');
+ assert.equal(validateHost({...rdp,rdp:{...rdp.rdp,certificate:'ignore'}}),'');
+ assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,certificate:'arbitrary'}}));
  assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,share_folder:'relative'}}));
  assert.ok(validateHost({...rdp,identity:'/home/user/.ssh/id_ed25519'}));
 });

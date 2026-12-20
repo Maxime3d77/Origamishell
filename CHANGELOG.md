@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2-alpha
+- RDP : mode Ignorer le certificat configurable par profil, avec confirmation explicite et indicateur d’avertissement. La vérification stricte reste la valeur par défaut ; aucune désactivation automatique.
+- Ne modifie pas le mode NLA/TLS. Une erreur d’identifiants reste possible indépendamment du certificat.
+
 ## 0.5.1-alpha
 - Correctif : badge de version dynamique, identification du protocole et bouton enregistrer/connecter.
 - RDP : diagnostic d’erreurs FreeRDP sans journaliser les identifiants ou d’autres données brutes ; bouton de connexion manuelle et modification du profil depuis l’onglet.

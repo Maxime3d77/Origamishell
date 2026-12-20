@@ -110,3 +110,9 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Tester NLA, TLS, négociation automatique (sans protocole historique), puis les diagnostics de certificat, identifiants, DNS et réseau.
 - Valider les options clavier avec FreeRDP 2 et 3, profondeur de couleur, réseau, microphone et choix des écrans sur un poste de test.
 - Vérifier qu’aucun mot de passe n’apparaît dans les arguments du processus ni les diagnostics affichés. Les tests unitaires ne remplacent pas la recette graphique RDP.
+
+
+## 0.5.2 — politique de certificat RDP
+- Le profil neuf et les profils migrés restent en mode strict.
+- Le passage à Ignorer, ou un changement d’adresse/port avec ce mode, demande une confirmation ; annuler ne doit pas sauvegarder les modifications.
+- Le mode Ignorer est visible dans l’onglet RDP. Les tests de génération d’arguments couvrent FreeRDP 2 et 3 ; la recette sur serveur réel reste à effectuer.
