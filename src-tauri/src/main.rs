@@ -34,7 +34,7 @@ async fn session_open(state: State<'_, AppState>, request: SessionRequest, outpu
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-fn rdp_engine() -> bool { rdp::engine().is_some() }
+fn rdp_engine() -> Option<String> { rdp::engine_info() }
 #[tauri::command]
 async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: String, output: Channel<rdp::RdpEvent>) -> Result<(), String> {
     let sessions = state.rdp.clone();

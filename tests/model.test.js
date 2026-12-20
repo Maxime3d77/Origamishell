@@ -49,3 +49,11 @@ test('RDP profiles accept Active Directory accounts and safe display defaults',(
  assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,share_folder:'relative'}}));
  assert.ok(validateHost({...rdp,identity:'/home/user/.ssh/id_ed25519'}));
 });
+
+test('advanced RDP display and security options are validated',()=>{
+ const rdp={...host,protocol:'rdp',username:'alice',port:3389,rdp:{...defaultRdp(),resolution_mode:'screen',color_depth:32,keyboard:'fr',network:'lan',monitors:'0,1',security:'auto'}};
+ assert.equal(validateHost(rdp),'');
+ for(const patch of [{security:'rdp'},{color_depth:128},{monitors:'0,/cert:ignore'},{keyboard:'bogus'},{network:'bogus'}]){
+  assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,...patch}}));
+ }
+});

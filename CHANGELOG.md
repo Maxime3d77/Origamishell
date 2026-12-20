@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1-alpha
+- Correctif : badge de version dynamique, identification du protocole et bouton enregistrer/connecter.
+- RDP : diagnostic d’erreurs FreeRDP sans journaliser les identifiants ou d’autres données brutes ; bouton de connexion manuelle et modification du profil depuis l’onglet.
+- Réglages d’affichage, clavier, moniteurs, couleur, réseau, microphone, compression, fond d’écran, session console, notes.
+- Négociation automatique sécurisée NLA/TLS optionnelle (pas de sécurité RDP historique). Syntaxe clavier adaptée à FreeRDP 2/3.
+- Les connexions RDP réelles restent à valider avec FreeRDP et les serveurs cibles.
+
 ## 0.5.0-alpha
 - Connexions RDP avec FreeRDP 2/3 : profils, comptes du coffre, domaine, NLA/TLS, certificat strict ou TOFU explicite.
 - Résolution dynamique et mode de mise à l'échelle, presse-papiers bidirectionnel, plein écran, multi-écrans, audio, dossier partagé optionnel, reconnexion automatique.

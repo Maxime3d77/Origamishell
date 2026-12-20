@@ -139,3 +139,11 @@
 .rdp-card h2,.rdp-card p{margin:0}.rdp-info{color:var(--muted);font-size:13px;line-height:1.55}.rdp-status{line-height:1.5;overflow-wrap:anywhere}
 .rdp-features,.rdp-controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .rdp-features span{border:1px solid var(--border);color:var(--muted);background:var(--surface2);border-radius:6px;padding:6px 9px;font-size:11px}
+.rdp-section{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;display:grid;gap:12px}
+.rdp-section>summary{cursor:pointer;font-weight:650;font-size:13px;color:var(--text);margin:0 0 4px;list-style-position:inside}
+.rdp-section[open]>summary{color:var(--accent)}
+.rdp-section[open]>:not(summary){margin-top:11px}
+.rdp-section textarea{width:100%;padding:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:7px;resize:vertical;font:inherit}
+.rdp-section[hidden],#rdp-custom-size[hidden]{display:none}
+
+.rdp-engine-info{color:var(--muted);font-size:11px;overflow-wrap:anywhere}

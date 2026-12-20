@@ -102,3 +102,11 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 7. Un workspace mixte SSH/RDP doit restaurer les deux types. Vérifier également l'absence de mot de passe dans la ligne de commande du processus.
 8. Tester le DEB sur Debian/Ubuntu et l'AppImage avec FreeRDP installé sur un poste X11 puis Wayland/XWayland.
 Les tests unitaires couvrent la migration des profils, la validation et la génération des options ; ils ne testent pas une session distante réelle.
+
+
+## 0.5.1 — recette RDP avancée
+- Vérifier le numéro de version en haut de l’interface et le protocole RDP dans la barre latérale.
+- Vérifier les profils existants, les réglages avancés, la saisie manuelle sans coffre et le rechargement du profil à la reconnexion.
+- Tester NLA, TLS, négociation automatique (sans protocole historique), puis les diagnostics de certificat, identifiants, DNS et réseau.
+- Valider les options clavier avec FreeRDP 2 et 3, profondeur de couleur, réseau, microphone et choix des écrans sur un poste de test.
+- Vérifier qu’aucun mot de passe n’apparaît dans les arguments du processus ni les diagnostics affichés. Les tests unitaires ne remplacent pas la recette graphique RDP.
