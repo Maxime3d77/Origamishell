@@ -10,6 +10,8 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 
+fn default_protocol() -> String { "ssh".into() }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Host {
     pub id: String,
@@ -23,6 +25,8 @@ pub struct Host {
     #[serde(default)] pub favorite: bool,
     #[serde(default)] pub terminal_theme: String,
     #[serde(default)] pub credential_id: String,
+    #[serde(default = "default_protocol")] pub protocol: String,
+    #[serde(default)] pub rdp: rdp::RdpOptions,
 }
 impl Host {
     pub fn validate(&self) -> Result<()> {
@@ -31,7 +35,13 @@ impl Host {
             !self.address.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_:".contains(&c)) {
             return Err("Hôte invalide (DNS, IPv4 ou IPv6 attendu)".into());
         }
-        if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') ||
+        if !matches!(self.protocol.as_str(), "ssh" | "rdp") { return Err("Protocole invalide".into()); }
+        if self.protocol == "rdp" {
+            if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') || self.username.chars().any(|c| c.is_control() || c == '/') || !self.identity.is_empty() {
+                return Err("Utilisateur RDP ou authentification invalide".into());
+            }
+            self.rdp.validate()?;
+        } else if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') ||
             !self.username.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)) {
             return Err("Utilisateur SSH invalide".into());
         }
@@ -119,6 +129,7 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
         Mode::Ssh | Mode::Sftp => {
             let host = req.host.as_ref().ok_or("Connexion manquante")?;
             host.validate()?;
+            if host.protocol != "ssh" { return Err("Profil SSH requis".into()); }
             let ssh = matches!(req.mode, Mode::Ssh);
             let mut c = CommandBuilder::new(if ssh { "/usr/bin/ssh" } else { "/usr/bin/sftp" });
             if ssh {
@@ -238,7 +249,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default() }
     }
     #[test] fn validate_host() {
         let mut h = host(); assert!(h.validate().is_ok());
@@ -286,3 +297,5 @@ pub mod cloud;
 
 pub mod keyring;
 pub mod backup;
+
+pub mod rdp;

@@ -185,7 +185,7 @@ mod tests {
         assert!(Command::new("/usr/bin/ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&file).status().unwrap().success());
         let key = Zeroizing::new(std::fs::read_to_string(&file).unwrap());
         std::fs::remove_file(&file).unwrap();
-        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into() };
+        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into(), protocol: "ssh".into(), rdp: crate::rdp::RdpOptions::default() };
         let auth = PreparedAuth::prepare(&host, Credential::Key(key)).unwrap();
         let PreparedAuth::Key { socket, .. } = &auth else { panic!() };
         let path = socket.clone();
@@ -198,7 +198,7 @@ mod tests {
     fn passwords_only_for_exact_prompt_and_once() {
         // Restricted development sandboxes may forbid Unix socket bind. CI executes this test.
         if std::env::var_os("ORIGAMISHELL_SKIP_SOCKET_TESTS").is_some() { return; }
-        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into() };
+        let host = Host { id: "demo".into(), name: "Demo".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: String::new(), identity: String::new(), environment: String::new(), favorite: false, terminal_theme: String::new(), credential_id: "cred".into(), protocol: "ssh".into(), rdp: crate::rdp::RdpOptions::default() };
         let auth = PreparedAuth::prepare(&host, Credential::Password(Zeroizing::new("test-password".into()))).unwrap();
         let PreparedAuth::Password { socket, token, .. } = &auth else { panic!() };
         assert!(request_password(socket, token, "other@example.org's password:").is_err());

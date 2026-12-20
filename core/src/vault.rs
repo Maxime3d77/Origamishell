@@ -197,6 +197,13 @@ impl Vault {
             _=>Err("Ce secret n’est pas un compte SSH".into())
         }
     }
+    pub fn rdp_password(&mut self, id: &str, username: &str) -> Result<Zeroizing<String>> {
+        let record = self.access()?.records.iter().find(|r| r.id == id).ok_or("Compte du coffre introuvable")?;
+        if record.kind != "password" || (!record.username.is_empty() && record.username != username) {
+            return Err("Le compte du coffre doit être un mot de passe correspondant à l’utilisateur RDP".into());
+        }
+        Ok(Zeroizing::new(record.value.clone()))
+    }
     /// Local stamp over the complete persisted configuration and encrypted vault.
     fn stamp(config:&crate::Config,revision:&[u8])->Result<String>{
         use sha2::{Digest,Sha256};

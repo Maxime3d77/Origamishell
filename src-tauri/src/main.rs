@@ -1,4 +1,4 @@
-use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates, cloud, backup::BackupService};
+use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates, cloud, backup::BackupService, rdp, Host};
 use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
@@ -6,7 +6,7 @@ use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all="camelCase")]
 struct EditorContext {session_id:String,path:String,theme:String}
-struct AppState { editors: Mutex<HashMap<String, EditorContext>>, sessions: Sessions, config_path: PathBuf, config_lock: Arc<Mutex<()>>, backup: Arc<BackupService>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>>, pending_restore: Arc<Mutex<Option<origamishell_core::vault::PreparedRestore>>>, cloud_login: Arc<Mutex<Option<cloud::LoginFlow>>> }
+struct AppState { editors: Mutex<HashMap<String, EditorContext>>, sessions: Sessions, rdp: rdp::RdpSessions, config_path: PathBuf, config_lock: Arc<Mutex<()>>, backup: Arc<BackupService>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>>, pending_restore: Arc<Mutex<Option<origamishell_core::vault::PreparedRestore>>>, cloud_login: Arc<Mutex<Option<cloud::LoginFlow>>> }
 #[tauri::command]
 fn load_config(state: State<AppState>) -> Result<Config, String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
@@ -33,6 +33,24 @@ async fn session_open(state: State<'_, AppState>, request: SessionRequest, outpu
         sessions.open_with_credential(request, credential, move |event| { let _ = output.send(event); })
     }).await.map_err(|e| e.to_string())?
 }
+#[tauri::command]
+fn rdp_engine() -> bool { rdp::engine().is_some() }
+#[tauri::command]
+async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: String, output: Channel<rdp::RdpEvent>) -> Result<(), String> {
+    let sessions = state.rdp.clone();
+    let vault = state.vault.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        host.validate()?;
+        if host.protocol != "rdp" { return Err("Profil RDP requis".into()); }
+        let manual = rdp::manual_password(password);
+        let secret = if host.credential_id.is_empty() { manual } else {
+            vault.lock().map_err(|e| e.to_string())?.rdp_password(&host.credential_id, &host.username)?
+        };
+        sessions.open(id, host, secret, move |event| { let _ = output.send(event); })
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn rdp_close(state: State<AppState>, id: String) -> Result<(), String> { state.rdp.close(&id) }
 #[tauri::command]
 async fn session_write(state: State<'_, AppState>, id: String, data: String) -> Result<(), String> {
     let sessions = state.sessions.clone();
@@ -272,7 +290,7 @@ async fn cloud_prepare_restore(state:State<'_,AppState>,url:String,username:Stri
 fn cloud_apply_restore(state:State<AppState>)->Result<String,String>{
     let _backup_guard=state.backup.operation_guard()?;
     if !state.editors.lock().map_err(|e|e.to_string())?.is_empty(){return Err("Fermez tous les éditeurs avant de continuer.".into())}
-    if !state.sessions.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
+    if !state.sessions.is_empty()?||!state.rdp.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
         return Err("Fermez toutes les sessions et terminez les transferts avant la restauration.".into())
     }
     let _config_lock=state.config_lock.lock().map_err(|e|e.to_string())?;
@@ -350,7 +368,7 @@ fn update_restart(app:tauri::AppHandle,state:State<AppState>)->Result<(),String>
         for name in ["APPIMAGE","APPDIR","OWD","ARGV0","LD_LIBRARY_PATH","LD_PRELOAD"]{command.env_remove(name);}
     }
     command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e|format!("Relance impossible : {e}"))?;
-    state.sessions.close_all();
+    state.sessions.close_all(); state.rdp.close_all();
     if let Ok(mut vault)=state.vault.lock(){vault.lock();}
     app.exit(0);
     Ok(())
@@ -375,10 +393,10 @@ fn main() {
             let config_lock=Arc::new(Mutex::new(()));
             let backup=Arc::new(BackupService::new(config_path.clone(),config_lock.clone(),vault.clone()));
             backup.start();
-            app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
+            app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), rdp: rdp::RdpSessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, rdp_engine, rdp_open, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){
@@ -389,7 +407,7 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested{api,..}=event{
                 if let Ok(editors)=state.editors.lock(){if let Some(label)=editors.keys().next(){api.prevent_close();if let Some(editor)=window.app_handle().get_webview_window(label){let _=editor.set_focus();}return;}}
             }
-            if matches!(event, tauri::WindowEvent::Destroyed) { state.sessions.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
+            if matches!(event, tauri::WindowEvent::Destroyed) { state.sessions.close_all(); state.rdp.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
         })
         .run(tauri::generate_context!())
         .expect("OrigamiShell: lancement impossible");

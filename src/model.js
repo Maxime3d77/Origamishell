@@ -32,10 +32,18 @@ export function semanticPalette(key){
   return {error:t.red,warning:t.yellow,success:t.green,root:t.magenta,user:t.cyan,address:t.blue,comment:t.brightBlack};
 }
 export function defaultConfig() { return {hosts:[],workspaces:[],theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false,crt_effects:false,vault_idle_minutes:30,cloud_url:"",cloud_username:"",cloud_mode:"nextcloud",cloud_folder:"",cloud_login_url:"",cloud_auto_backup:false,cloud_keep_versions:0}; }
+export function defaultRdp(){return {domain:'',width:1280,height:800,dynamic_resolution:true,smart_sizing:false,share_folder:'',clipboard:true,fullscreen:false,multimon:false,audio:false,auto_reconnect:true,certificate:'strict',security:'nla'};}
 export function validateHost(host) {
   if (!host.name.trim()) return 'Le nom est obligatoire.';
-  if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse SSH invalide.';
-  if (!/^[a-zA-Z0-9_.-]+$/.test(host.username) || host.username.startsWith('-')) return 'Utilisateur invalide.';
+  if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse invalide.';
+  if(host.protocol==='rdp'){
+    const r={...defaultRdp(),...host.rdp};
+    if(!host.username.trim()||host.username.length>100||host.username.startsWith('-')||/[\x00-\x1f\x7f/]/.test(host.username))return 'Utilisateur RDP invalide.';
+    if(host.identity)return 'Une clé SSH ne peut pas être utilisée pour le RDP.';
+    if(!Number.isInteger(r.width)||r.width<640||r.width>8192||!Number.isInteger(r.height)||r.height<480||r.height>8192)return 'Résolution RDP invalide.';
+    if(r.share_folder&&(!r.share_folder.startsWith('/')||/[,\x00-\x1f\x7f]/.test(r.share_folder)))return 'Dossier partagé invalide (chemin absolu, sans virgule).';
+    if(r.domain.length>255||/[\s/\\]/.test(r.domain)||!['strict','tofu'].includes(r.certificate)||!['nla','tls'].includes(r.security))return 'Options RDP invalides.';
+  }else if (!/^[a-zA-Z0-9_.-]+$/.test(host.username) || host.username.startsWith('-')) return 'Utilisateur invalide.';
   if (!Number.isInteger(host.port) || host.port < 1 || host.port > 65535) return 'Le port doit être compris entre 1 et 65535.';
   return '';
 }
@@ -43,7 +51,7 @@ export function groupedHosts(hosts, query='', favorites=false) {
   const groups = new Map(), q=query.toLocaleLowerCase().trim();
   for (const host of hosts) {
     if (favorites && !host.favorite) continue;
-    if (q && ![host.name, host.address, host.username,host.group,host.environment].some(v=>String(v||'').toLocaleLowerCase().includes(q))) continue;
+    if (q && ![host.name, host.address, host.username,host.group,host.environment,host.protocol||"ssh",host.rdp?.domain].some(v=>String(v||'').toLocaleLowerCase().includes(q))) continue;
     const group = host.group || 'Sans groupe';
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(host);

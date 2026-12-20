@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.9-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.5.0-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,19 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.5.0-alpha — bureaux distants RDP
+
+Le formulaire de connexion propose SSH/SFTP ou RDP (port 3389). Les profils RDP sont compatibles avec les favoris, la recherche, les workspaces et le coffre-fort (comptes de type mot de passe). Le moteur graphique libre FreeRDP 2/3 ouvre une **fenêtre indépendante** pilotée par un onglet OrigamiShell ; il ne s'agit pas encore d'un rendu graphique intégré dans l'onglet.
+
+- Résolution dynamique à la taille de la fenêtre, si le serveur prend en charge Display Control ; résolution initiale et mise à l'échelle de l'image en alternative.
+- Presse-papiers bidirectionnel configurable, clavier/souris, plein écran, multi-écrans, audio de lecture, reconnexion automatique (trois tentatives).
+- Domaine Active Directory, NLA par défaut ou TLS pour les serveurs compatibles xrdp.
+- Vérification stricte du certificat par défaut ; TOFU explicite en alternative. Aucun mode « ignorer le certificat ».
+- Partage facultatif d'un seul dossier local, avec accès en écriture pour le serveur distant. Désactivé par défaut.
+- Le mot de passe du coffre est transmis directement par un pipe privé au processus FreeRDP ; il n'est pas ajouté à la ligne de commande ni écrit dans le profil.
+
+Sur Debian, Ubuntu ou Mint, le DEB déclare la dépendance `freerdp3-x11 | freerdp2-x11`. Avec l'AppImage, installer le moteur système si absent : `sudo apt install freerdp3-x11` (ou `freerdp2-x11` selon la distribution). Arch : `sudo pacman -S freerdp`. FreeRDP X11 utilise XWayland dans une session Wayland. Les connexions réelles Windows/xrdp, le redimensionnement, le presse-papiers, le partage et la reconnexion doivent être validés en recette. Selon le serveur, certaines redirections peuvent être bloquées par sa politique.
 
 ## Nouveautés 0.4.9-alpha — sauvegardes automatiques et rétention
 

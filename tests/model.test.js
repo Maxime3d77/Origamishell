@@ -37,3 +37,15 @@ test('profile theme overrides the global palette, unset and unknown inherit safe
   assert.equal(sessionTheme('unknown','__proto__'),'midnight');
   assert.equal(sessionTheme('light',undefined),'light');
 });
+
+import {defaultRdp} from '../src/model.js';
+test('RDP profiles accept Active Directory accounts and safe display defaults',()=>{
+ const rdp={...host,protocol:'rdp',username:'alice@example.org',port:3389,rdp:defaultRdp()};
+ assert.equal(validateHost(rdp),'');
+ assert.equal(groupedHosts([rdp],'rdp')[0][1].length,1);
+ assert.ok(rdp.rdp.clipboard&&rdp.rdp.dynamic_resolution);
+ assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,width:1}}));
+ assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,certificate:'ignore'}}));
+ assert.ok(validateHost({...rdp,rdp:{...rdp.rdp,share_folder:'relative'}}));
+ assert.ok(validateHost({...rdp,identity:'/home/user/.ssh/id_ed25519'}));
+});

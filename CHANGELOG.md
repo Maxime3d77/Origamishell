@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0-alpha
+- Connexions RDP avec FreeRDP 2/3 : profils, comptes du coffre, domaine, NLA/TLS, certificat strict ou TOFU explicite.
+- Résolution dynamique et mode de mise à l'échelle, presse-papiers bidirectionnel, plein écran, multi-écrans, audio, dossier partagé optionnel, reconnexion automatique.
+- Onglet de contrôle, fenêtres RDP indépendantes, favoris, recherche et workspaces. Compatibilité des profils SSH existants.
+- Dépendance FreeRDP pour le DEB ; moteur système pour AppImage. Intégration du rendu directement dans les onglets et tests RDP sur un serveur réel à venir.
+
 ## 0.4.9-alpha
 
 - Sauvegarde automatique après modification, délai de regroupement, réessais et état local persistant.

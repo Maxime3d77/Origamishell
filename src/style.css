@@ -124,3 +124,18 @@
 #cloud-connected{overflow-wrap:anywhere}
 
 .cloud-automation{display:flex;flex-direction:column;gap:8px}.cloud-automation .setting-check{margin:2px 0}.cloud-automation input[type=number]{max-width:130px}#cloud-auto-status,#cloud-last-backup{overflow-wrap:anywhere}
+
+/* RDP connection settings and independent desktop window controls */
+.rdp-options{display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--border);padding-top:14px}
+.rdp-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.rdp-checks label{display:flex;flex-direction:row;align-items:center;gap:8px;font-size:12px}
+.rdp-checks input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);flex:none}
+#host-dialog.rdp-profile{width:min(650px,94vw);max-height:92vh}
+#host-dialog.rdp-profile .fields{max-height:68vh;overflow-y:auto}
+.rdp-body{flex:1;display:grid;place-items:center;overflow:auto;padding:22px;background:var(--bg)}
+.rdp-card{max-width:560px;width:100%;text-align:center;display:flex;flex-direction:column;gap:16px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:32px 24px}
+.rdp-monitor{width:80px;height:80px;border-radius:20px;display:grid;place-items:center;background:var(--accent-deep);color:var(--accent)}
+.rdp-monitor svg{width:48px;height:48px}
+.rdp-card h2,.rdp-card p{margin:0}.rdp-info{color:var(--muted);font-size:13px;line-height:1.55}.rdp-status{line-height:1.5;overflow-wrap:anywhere}
+.rdp-features,.rdp-controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.rdp-features span{border:1px solid var(--border);color:var(--muted);background:var(--surface2);border-radius:6px;padding:6px 9px;font-size:11px}

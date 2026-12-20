@@ -90,3 +90,15 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - Tests ciblés Rust : regroupement automatique, coffre verrouillé, détection des modifications du coffre et de la configuration, état de sauvegarde persistant, limite de versions, exclusion des fichiers non conformes, répertoires et liens symboliques, lecture sûre des listes WebDAV.
 - Test de non-prolongation du délai d'inactivité par une sauvegarde automatique. Tests JavaScript et build Vite.
 - À valider en recette : autorisation SSO réelle, liste et rotation conditionnelle WebDAV sur un dossier de test Nextcloud, synchronisation par un client cloud tiers et paquet graphique final.
+
+
+## 0.5.0 — recette RDP
+1. Créer un profil RDP, vérifier port 3389, options et compte du coffre de type mot de passe. Réouvrir le profil.
+2. Connecter un Windows ou xrdp de recette, vérifier NLA ou TLS, certificat vérifié ; tester un certificat non approuvé (refus strict) puis TOFU sur un hôte identifié.
+3. Redimensionner la fenêtre FreeRDP : vérifier le changement effectif de la résolution côté distant. Désactiver la résolution dynamique et activer la mise à l'échelle pour tester le mode alternatif.
+4. Copier du texte dans les deux sens, puis désactiver le presse-papiers et vérifier qu'il ne traverse plus. Tester clavier AZERTY, audio, plein écran et multi-écrans.
+5. Avec un répertoire temporaire non sensible, vérifier le dossier redirigé et sa disparition lorsque l'option est désactivée.
+6. Simuler une coupure réseau, vérifier la reconnexion et la limite de tentatives. Fermer la fenêtre, vérifier l'état de l'onglet ; fermer l'onglet et vérifier l'arrêt du processus.
+7. Un workspace mixte SSH/RDP doit restaurer les deux types. Vérifier également l'absence de mot de passe dans la ligne de commande du processus.
+8. Tester le DEB sur Debian/Ubuntu et l'AppImage avec FreeRDP installé sur un poste X11 puis Wayland/XWayland.
+Les tests unitaires couvrent la migration des profils, la validation et la génération des options ; ils ne testent pas une session distante réelle.
