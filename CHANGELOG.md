@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1-alpha
+- Windows : exécutable graphique natif sans console CMD associée (fermer une console ne ferme plus le processus de l’application).
+- Windows : SSH non interactif (SFTP et supervision) lancé sans fenêtre de console supplémentaire.
+- CI : vérification du sous-système graphique PE avant publication du paquet Windows.
+
 ## 0.7.0-alpha
 - Première cible Windows x64, installateur NSIS utilisateur et icône ICO.
 - Terminal PowerShell/ConPTY, OpenSSH interactif, SFTP par clé locale/agent, RDP natif externe.

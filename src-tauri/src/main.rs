@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates, cloud, backup::BackupService, rdp, Host};
 use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};

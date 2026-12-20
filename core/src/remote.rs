@@ -39,6 +39,8 @@ impl RemoteControl {
     fn command(&self, subsystem:bool)->Result<Command>{
         if !self.host.credential_id.is_empty() && self.host.identity.is_empty(){return Err("Windows : pour le SFTP graphique et les outils distants, configurez une clé SSH locale ou utilisez un profil sans compte du coffre avec ssh-agent. Le SFTP en console accepte le mot de passe.".into())}
         let mut c=Command::new(crate::platform::ssh_tool("ssh"));
+        // SFTP and remote monitoring use pipes, not a visible console window.
+        c.creation_flags(0x08000000); // CREATE_NO_WINDOW
         c.kill_on_drop(true).arg("-T").arg("-F").arg("none").arg("-p").arg(self.host.port.to_string());
         for option in ["BatchMode=yes","StrictHostKeyChecking=yes","PreferredAuthentications=publickey","PasswordAuthentication=no","KbdInteractiveAuthentication=no","ClearAllForwardings=yes","ForwardAgent=no","ForwardX11=no","ConnectTimeout=5","PermitLocalCommand=no"]{c.arg("-o").arg(option);}
         if !self.host.identity.is_empty(){c.arg("-i").arg(&self.host.identity).arg("-o").arg("IdentitiesOnly=yes");}

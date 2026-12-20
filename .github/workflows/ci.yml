@@ -50,6 +50,25 @@ jobs:
       - run: cargo test --locked --manifest-path core/Cargo.toml
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
+      - name: Ensure Windows application is a GUI executable
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/release/origamishell.exe"
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Resolve-Path $exe).Path))
+          try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid DOS header" }
+            $reader.BaseStream.Position = 0x3c
+            $peOffset = $reader.ReadInt32()
+            $reader.BaseStream.Position = $peOffset
+            if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE header" }
+            # Optional header begins after PE signature and 20-byte COFF header.
+            $reader.BaseStream.Position = $peOffset + 24
+            if ($reader.ReadUInt16() -ne 0x20b) { throw "Expected a PE32+ executable" }
+            $reader.BaseStream.Position = $peOffset + 24 + 68
+            if ($reader.ReadUInt16() -ne 2) { throw "Windows GUI subsystem required (no attached console)" }
+          } finally {
+            $reader.Dispose()
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: origamishell-windows-x86_64-nsis
