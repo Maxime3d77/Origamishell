@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.7-alpha
+
+- Déverrouillage au démarrage facultatif via le trousseau Linux Secret Service.
+- Éditeur de code CodeMirror en fenêtre indépendante, coloration multilangage, commentaires multiligne, recherche et raccourcis.
+- Sauvegarde chiffrée dans un dossier synchronisé par un client cloud, restauration locale.
+- Autorisation Nextcloud via Login Flow v2 et navigateur système (SSO/MFA) ; WebDAV manuel conservé.
+
 ## 0.4.6-alpha
 
 - SFTP distant : clic droit et barre d'outils, nouveau fichier, édition, renommage, déplacement et suppression confirmée des fichiers et dossiers vides.

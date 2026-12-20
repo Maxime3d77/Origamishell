@@ -71,3 +71,9 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 - Tests Rust : validation du délai de verrouillage, sauvegarde chiffrée, rejet du mauvais mot de passe et de l'archive altérée, récupération avec copie de l'état précédent, association du compte Nextcloud à son adresse exacte et validation des paramètres WebDAV.
 - Tests JavaScript et build Vite réussis ; navigateur avec commandes Tauri simulées : clic droit, edit/save, renommage, déplacement, suppression, création de fichier, préférence du coffre, sauvegarde et restauration Nextcloud.
 - Le serveur Nextcloud réel, les autorisations de fichiers sur un serveur distant et la compilation desktop finale restent à valider. L'environnement local bloque le bind de sockets Unix ; les deux tests d'authentification correspondants sont explicitement désactivés localement, mais exécutés dans GitHub Actions.
+
+## 0.4.7
+
+- 11 tests JavaScript réussis : détection du langage par extension ou shebang, commentaire et décommentaire de sélections multilignes Bash, Perl, Python, JS, Rust et SQL, tests précédents. Build Vite réussi.
+- 22 tests Rust signalés réussis, dont ouverture avec clé dérivée correcte/refus de la mauvaise clé, validation des origines Login Flow v2 et écriture/lecture de plusieurs snapshots dans un dossier. Les deux tests de sockets Unix sont bypassés localement via `ORIGAMISHELL_SKIP_SOCKET_TESTS=1` et restent activés en CI.
+- À valider sur un poste Linux graphique : nouvelle fenêtre native, fermeture avec modifications, service Secret Service sur plusieurs bureaux et récupération après redémarrage, autorisation Nextcloud avec SSO/MFA réel. La construction des binaires natifs est effectuée en CI (GTK/WebKitGTK indisponibles localement).

@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.6-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.7-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,14 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.7-alpha — éditeur de code, trousseau Linux et cloud flexible
+
+- **Préférences → Général → Déverrouiller automatiquement le coffre au démarrage** : opt-in, après une première saisie du mot de passe maître. La clé dérivée est stockée dans le service Secret Service de la session Linux via `secret-tool` (`libsecret-tools` Debian/Ubuntu, `libsecret` Arch). Aucun mot de passe maître en clair sur disque. Un trousseau verrouillé ou indisponible impose le mot de passe maître ; le verrouillage manuel et le délai d'inactivité restent prioritaires pendant l'exécution. Pour éviter le délai, sélectionnez « Uniquement à la fermeture ». Cette option confie la sécurité de l'accès automatique au trousseau utilisateur ; elle ne protège pas contre un processus malveillant disposant déjà de l'accès à ce trousseau.
+- **SFTP → Éditer** : véritable fenêtre indépendante CodeMirror, coloration selon le thème, Bash/Shell, Perl, Python, JavaScript/TypeScript, Rust, HTML, CSS, SQL, YAML, JSON, TOML et configuration, détection par extension ou shebang. Sélection multiligne, commenter/décommenter, recherche/remplacement (Ctrl+F), annuler/rétablir, indentation et Ctrl+S. Sauvegarde distante avec contrôle de révision et copie précédente ; confirmation en cas de fermeture avec modifications. Conservez la session SSH ouverte pour enregistrer. Texte UTF-8 limité à 1 Mio.
+- **Sauvegarde cloud → Dossier local ou synchronisé** : choisissez un dossier existant (Nextcloud Desktop, Syncthing ou autre client), exportez un fichier .osb chiffré sans fournir de compte cloud dans OrigamiShell. Le client de synchronisation en assure le transfert. Restauration depuis un fichier .osb local.
+- **Sauvegarde cloud → Nextcloud** : adresse HTTPS + « Autoriser dans le navigateur (SSO / MFA) ». Login Flow v2 avec autorisation côté navigateur ; le mot de passe d'application dédié est stocké dans le coffre, le dossier OrigamiShell est créé. La configuration WebDAV manuelle reste disponible. Révoquez l'appareil côté Nextcloud pour supprimer son autorisation serveur.
+- Les sauvegardes sont ponctuelles et versionnées, pas une base active mise en commun ni une synchronisation bidirectionnelle. Le trousseau local n'est jamais exporté ; le mot de passe maître permet la restauration sur un autre ordinateur.
 
 ## Nouveautés 0.4.6-alpha — gestion SFTP et sauvegarde Nextcloud
 

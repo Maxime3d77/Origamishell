@@ -1,3 +1,5 @@
+import {getCurrentWindow} from '@tauri-apps/api/window';
+import {open as pickFile} from '@tauri-apps/plugin-dialog';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -11,6 +13,9 @@ import { mountUpdates } from './updates-ui.js';
 import { mountVault } from './vault-ui.js';
 import { THEMES, THEME_INFO, resolveTheme, sessionTheme, defaultConfig, validateHost, groupedHosts, bytesFromBase64 } from './model.js';
 
+if(window.__TAURI_INTERNALS__ && getCurrentWindow().label.startsWith("editor-")) {
+  import("./code-editor.js").then(m=>m.mountEditor()).catch(e=>{document.querySelector("#app").textContent=String(e);});
+} else {
 const $ = (s,p=document) => p.querySelector(s);
 const el = (tag, cls, txt) => {const e=document.createElement(tag); if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const paths = {
@@ -43,21 +48,33 @@ let config=defaultConfig(), configReady=false, configSaving=Promise.resolve(), a
 const tabs=new Map();
 const app=$('#app');
 app.innerHTML=`
-<header class="topbar"><div class="brand"><img alt="" src="${logo}"><div><strong>Origami<span>Shell</span></strong><small>SSH · SFTP · TERMINAL</small></div></div><div class="top-separator"></div><div id="top-actions" class="top-actions"></div><div class="top-right"><span id="save-state" class="save-state">Initialisation…</span><button id="update-indicator" class="update-indicator" hidden></button><span class="version">v0.4.6 alpha</span><div id="settings-button"></div></div></header>
+<header class="topbar"><div class="brand"><img alt="" src="${logo}"><div><strong>Origami<span>Shell</span></strong><small>SSH · SFTP · TERMINAL</small></div></div><div class="top-separator"></div><div id="top-actions" class="top-actions"></div><div class="top-right"><span id="save-state" class="save-state">Initialisation…</span><button id="update-indicator" class="update-indicator" hidden></button><span class="version">v0.4.7 alpha</span><div id="settings-button"></div></div></header>
 <div class="layout"><aside class="rail" id="rail"></aside><aside class="sidebar"><div class="sidebar-heading"><h2 id="sidebar-title">Connexions</h2><div id="new-side"></div></div><div class="searchbox">${icon('search')}<input id="host-search" placeholder="Rechercher un serveur…" autocomplete="off"></div><div id="server-list" class="server-list"></div><div class="sidebar-footer"><div class="privacy">${icon('shield')}<div><strong>Mode local</strong><small>Aucune télémétrie</small></div></div></div></aside>
 <main class="main"><div class="tabsbar"><div id="tabs" class="tabs"></div><div id="tab-actions" class="tab-actions"></div></div><div id="content" class="content"><section id="welcome" class="welcome"><div class="welcome-inner"><div class="kicker"><span class="statusdot"></span> ESPACE DE TRAVAIL</div><h1>Votre infrastructure,<br><em>à portée de terminal.</em></h1><p>Connectez vos serveurs, organisez vos sessions et retrouvez vos outils dans un seul espace.</p><div id="welcome-actions" class="cards"></div><div class="welcome-tip">${icon('shield')} OpenSSH natif · Empreintes SSH · Coffre-fort local</div></div></section><div id="panels" class="panels" hidden></div></div><footer class="statusbar"><div><span class="statusdot" id="status-dot"></span><span id="status-text">Prêt</span></div><div><span id="session-count">0 session</span><span>UTF-8</span><span>Linux</span></div></footer></main></div>
 <dialog id="host-dialog"><form id="host-form"><div class="dialog-head"><div><h2 id="form-title">Nouvelle connexion</h2><p>Associez un compte du coffre-fort ou utilisez OpenSSH manuellement.</p></div><button type="button" class="icon-btn dialog-close" aria-label="Fermer">${icon('x')}</button></div><input id="host-id" type="hidden"><div class="fields"><label>Nom<input id="name" required maxlength="200" placeholder="Serveur de production"></label><label>Adresse / DNS<input id="address" required maxlength="253" placeholder="serveur.example.org"></label><label>Authentification<select id="vault-account"><option value="">Manuelle / clé locale</option></select><small id="vault-account-hint">Sélectionnez un compte enregistré dans votre coffre-fort.</small></label><button type="button" class="secondary-btn" id="host-unlock-vault" hidden>Déverrouiller le coffre-fort</button><div class="form-grid"><label>Utilisateur<input id="username" required value="root"></label><label>Port<input id="port" type="number" min="1" max="65535" required value="22"></label></div><div class="form-grid"><label>Groupe<input id="group" placeholder="Production"></label><label>Environnement<select id="environment"><option value="">Aucun</option><option value="production">Production</option><option value="staging">Préproduction</option><option value="development">Développement</option></select></label></div><label>Thème du terminal<select id="terminal-theme"></select><small>Ce choix ne modifie que le terminal de cette connexion.</small></label><label id="local-identity-label">Chemin de clé SSH (optionnel)<input id="identity" placeholder="/home/user/.ssh/id_ed25519"><small>Le fichier reste sur votre machine. Laissez vide pour utiliser OpenSSH et ssh-agent.</small></label><p class="form-error" id="form-error" role="alert"></p></div><div class="dialog-actions"><button type="button" id="delete-host" class="danger-btn">Supprimer</button><button type="button" class="secondary-btn dialog-close">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form></dialog>
 <dialog id="settings-dialog"><div class="dialog-head"><div><h2>Préférences</h2><p>Personnalisez votre environnement.</p></div><button class="icon-btn dialog-close" aria-label="Fermer">${icon('x')}</button></div><nav id="settings-nav" class="settings-nav" aria-label="Catégories des paramètres"><button type="button" data-settings="general">Général</button><button type="button" data-settings="appearance">Apparence</button><button type="button" data-settings="cloud">Sauvegarde cloud</button><button type="button" data-settings="updates">Mises à jour</button></nav>
-<section data-settings-panel="general" class="fields"><label class="setting-check"><input id="autostart" type="checkbox" disabled> Ouvrir OrigamiShell à l’ouverture de session Linux</label><p class="form-error" id="autostart-status"></p><label class="setting-check"><input id="auto-reconnect" type="checkbox"> Reconnexion automatique après rupture (3 tentatives maximum)</label><label>Verrouillage automatique du coffre<select id="vault-idle"><option value="5">Après 5 minutes</option><option value="15">Après 15 minutes</option><option value="30">Après 30 minutes</option><option value="60">Après 1 heure</option><option value="0">Uniquement à la fermeture</option></select><small>Le délai repart à chaque utilisation du coffre. Vous pouvez toujours le verrouiller manuellement.</small></label><div class="info-panel">Les secrets peuvent être conservés dans le coffre-fort local. Aucun service cloud n'est requis.</div></section>
+<section data-settings-panel="general" class="fields"><label class="setting-check"><input id="autostart" type="checkbox" disabled> Ouvrir OrigamiShell à l’ouverture de session Linux</label><p class="form-error" id="autostart-status"></p><label class="setting-check"><input id="auto-reconnect" type="checkbox"> Reconnexion automatique après rupture (3 tentatives maximum)</label><label>Verrouillage automatique du coffre<select id="vault-idle"><option value="5">Après 5 minutes</option><option value="15">Après 15 minutes</option><option value="30">Après 30 minutes</option><option value="60">Après 1 heure</option><option value="0">Uniquement à la fermeture</option></select><small>Le délai repart à chaque utilisation du coffre. Vous pouvez toujours le verrouiller manuellement.</small></label><label class="setting-check"><input id="vault-remember-system" type="checkbox" disabled> Déverrouiller automatiquement le coffre au démarrage</label><small id="vault-remember-status">Utilise le trousseau sécurisé de votre session Linux.</small><div class="info-panel">Les secrets peuvent être conservés dans le coffre-fort local. Aucun service cloud n'est requis.</div></section>
 <section data-settings-panel="appearance" class="fields" hidden><section class="theme-settings"><h3>Apparence</h3><div id="theme-gallery" class="theme-gallery" role="group" aria-label="Thème de couleur"></div></section><label>Taille de police <span id="font-value"></span><input id="font" type="range" min="10" max="24" step="1"></label><label class="setting-check"><input id="crt-effects" type="checkbox"> Texture CRT subtile (thèmes sombres)</label><label class="setting-check"><input id="smart-colors" type="checkbox"> Coloration intelligente du terminal</label></section>
 <section data-settings-panel="cloud" class="fields" hidden>
-  <div class="info-panel">Sauvegardez vos connexions, workspaces, préférences et coffre dans un fichier chiffré par votre mot de passe maître. Le serveur Nextcloud ne reçoit que le fichier chiffré.</div>
-  <label>URL HTTPS WebDAV du dossier<input id="cloud-url" type="url" maxlength="2048" placeholder="https://cloud.example.org/remote.php/dav/files/utilisateur/OrigamiShell"><small>Créez le dossier dans Nextcloud Fichiers et indiquez son adresse WebDAV complète.</small></label>
-  <label>Utilisateur Nextcloud<input id="cloud-user" maxlength="200" autocomplete="off"></label>
-  <label>Mot de passe d’application<input type="password" id="cloud-password" maxlength="1024" autocomplete="off" placeholder="Laissez vide pour utiliser le compte mémorisé"><small>Générez un mot de passe d’application depuis les paramètres de sécurité Nextcloud.</small></label>
-  <label class="setting-check"><input id="cloud-remember" type="checkbox" checked> Mémoriser le mot de passe d’application dans le coffre chiffré</label>
-  <div class="cloud-actions"><button type="button" class="primary-btn" id="cloud-backup">Sauvegarder sur Nextcloud</button><button type="button" class="secondary-btn" id="cloud-forget">Oublier le mot de passe</button></div>
-  <section class="info-panel"><strong>Récupérer une sauvegarde</strong><label>Nom du fichier .osb<input id="cloud-restore-name" placeholder="origamishell-… .osb" maxlength="100"></label><label>Mot de passe maître de la sauvegarde<input id="cloud-restore-master" type="password" autocomplete="off" maxlength="1024"></label><div class="cloud-actions"><button class="secondary-btn" type="button" id="cloud-restore">Vérifier la sauvegarde</button><button class="danger-btn" type="button" id="cloud-apply-restore" hidden>Restaurer maintenant</button></div><small>La restauration nécessite la fermeture des sessions. Une copie des données actuelles est conservée.</small></section>
+  <div class="info-panel">Sauvegardes versionnées chiffrées : connexions, workspaces, préférences et coffre. Aucune donnée en clair dans le cloud.</div>
+  <label>Destination<select id="cloud-mode"><option value="folder">Dossier local ou synchronisé par un client cloud</option><option value="nextcloud">Nextcloud (WebDAV / SSO)</option></select></label>
+  <section id="cloud-folder-fields" class="cloud-fields" hidden>
+    <label>Dossier de sauvegarde<div class="cloud-path"><input id="cloud-folder" placeholder="/home/utilisateur/Nextcloud/OrigamiShell"><button id="cloud-folder-pick" class="secondary-btn" type="button">Parcourir…</button></div><small>Choisissez un dossier existant : Nextcloud Desktop, Syncthing ou autre client. Le client cloud assure la synchronisation.</small></label>
+  </section>
+  <section id="cloud-nextcloud-fields" class="cloud-fields">
+    <label>Adresse du serveur Nextcloud<input id="cloud-server" type="url" placeholder="https://cloud.example.org"></label>
+    <div class="cloud-actions"><button type="button" class="primary-btn" id="cloud-sso">Autoriser dans le navigateur (SSO / MFA)</button><button type="button" class="secondary-btn" id="cloud-sso-cancel" hidden>Annuler</button></div>
+    <small>Connectez-vous avec votre méthode habituelle puis autorisez OrigamiShell. Un mot de passe d’application dédié est enregistré dans votre coffre.</small>
+    <label>URL HTTPS WebDAV du dossier<input id="cloud-url" type="url" maxlength="2048" placeholder="https://cloud.example.org/remote.php/dav/files/utilisateur/OrigamiShell"></label>
+    <label>Utilisateur Nextcloud<input id="cloud-user" maxlength="200" autocomplete="off"></label>
+    <label>Mot de passe d’application (configuration manuelle)<input type="password" id="cloud-password" maxlength="1024" autocomplete="off" placeholder="Laissez vide après autorisation"></label>
+    <label class="setting-check"><input id="cloud-remember" type="checkbox" checked> Mémoriser le mot de passe d’application dans le coffre chiffré</label>
+    <button type="button" class="secondary-btn" id="cloud-forget">Oublier l’autorisation locale</button>
+  </section>
+  <div class="cloud-actions"><button type="button" class="primary-btn" id="cloud-backup">Créer une sauvegarde chiffrée</button></div>
+  <section class="info-panel"><strong>Récupérer une sauvegarde</strong>
+    <label>Fichier .osb<div class="cloud-path"><input id="cloud-restore-name" placeholder="origamishell-… .osb"><button id="cloud-restore-pick" class="secondary-btn" type="button" hidden>Parcourir…</button></div></label>
+    <label>Mot de passe maître de la sauvegarde<input id="cloud-restore-master" type="password" autocomplete="off" maxlength="1024"></label><div class="cloud-actions"><button class="secondary-btn" type="button" id="cloud-restore">Vérifier la sauvegarde</button><button class="danger-btn" type="button" id="cloud-apply-restore" hidden>Restaurer maintenant</button></div><small>La restauration nécessite la fermeture des sessions et des éditeurs. Une copie des données actuelles est conservée.</small></section>
   <p id="cloud-result" class="remote-message cloud-result" role="status"></p>
 </section>
 <section data-settings-panel="updates" class="fields" hidden><section id="update-panel" class="update-panel"><div class="update-heading"><h3>Mises à jour</h3><button type="button" class="secondary-btn update-check">Vérifier</button></div><p class="update-status" role="status">En attente de vérification…</p><p class="update-details"></p><progress max="100" hidden></progress><div class="update-actions"></div></section><div class="info-panel">Vérification automatique au démarrage et toutes les six heures. Aucune session n'est interrompue automatiquement. Les paquets sont contrôlés par SHA-256, non signés indépendamment.</div></section>
@@ -137,8 +154,8 @@ function setSettingsSection(section){
   for(const button of document.querySelectorAll('#settings-nav button'))button.setAttribute('aria-pressed',String(button.dataset.settings===section));
 }
 for(const button of document.querySelectorAll('#settings-nav button'))button.onclick=()=>setSettingsSection(button.dataset.settings);
-function openSettings(section='general'){renderThemeGallery();$('#font').value=config.font_size;$('#font-value').textContent=config.font_size+' px';$('#smart-colors').checked=config.smart_colors;$('#auto-reconnect').checked=config.auto_reconnect;$('#vault-idle').value=String(config.vault_idle_minutes??30);$('#cloud-url').value=config.cloud_url||'';$('#cloud-user').value=config.cloud_username||'';setSettingsSection(section);$('#settings-dialog').showModal();updateUI.loadAutostart();}
-$('#settings-dialog').addEventListener('close',()=>{$('#cloud-password').value='';$('#cloud-restore-master').value='';});
+function openSettings(section='general'){renderThemeGallery();$('#font').value=config.font_size;$('#font-value').textContent=config.font_size+' px';$('#smart-colors').checked=config.smart_colors;$('#auto-reconnect').checked=config.auto_reconnect;$('#vault-idle').value=String(config.vault_idle_minutes??30);loadCloudSettings();loadRemember();setSettingsSection(section);$('#settings-dialog').showModal();updateUI.loadAutostart();}
+$('#settings-dialog').addEventListener('close',()=>{$('#cloud-password').value='';$('#cloud-restore-master').value='';if(cloudLoginRunning)cancelCloudLogin();});
 function applyTheme(){
   config.theme=resolveTheme(config.theme);const t=THEMES[config.theme],info=THEME_INFO[config.theme],root=document.documentElement;
   root.dataset.theme=config.theme;root.dataset.crt=String(!!config.crt_effects&&!info.light);root.style.colorScheme=info.light?'light':'dark';
@@ -174,17 +191,17 @@ term.onData(data=>{if(tab.state!=='running'||!tab.runId)return;const run=tab.run
 term.onResize(({rows,cols})=>{if(tab.runId&&tab.state==='running')invoke('session_resize',{id:tab.runId,rows,cols}).catch(()=>{});});
 term.attachCustomKeyEventHandler(event=>{if(event.type==='keydown'&&event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'){const q=prompt('Rechercher dans le terminal');if(q)search.findNext(q);return false;}return true;});
 tab.observer=new ResizeObserver(()=>fit(tab));tab.observer.observe(terminal);return tab;}
-async function start(tab,manual=false,automatic=false){if(!isDesktop){tab.state='error';tab.term.writeln('\x1b[33mMode aperçu : lancez OrigamiShell via Tauri pour ouvrir un vrai terminal.\x1b[0m');renderTabs();renderStatus();return;}const run=crypto.randomUUID();tab.runId=run;tab.tail='';tab.decoder=new TextDecoder();tab.state='connecting';renderTabs();renderStatus();fit(tab);const output=new Channel();output.onmessage=event=>{if(tab.runId!==run||!tabs.has(tab.id))return;if(event.type==='data'){const bytes=bytesFromBase64(event.base64);tab.tail=(tab.tail+tab.decoder.decode(bytes,{stream:true})).slice(-8192);tab.term.write(bytes,()=>tab.color.schedule());}else if(event.type==='error'){tab.term.writeln('\r\n[OrigamiShell] '+String(event.message).replace(/[\x00-\x1f\x7f]/g,''));}else if(event.type==='exit'){tab.state='closed';tab.term.writeln('\r\n\x1b[90m[Session terminée · code '+(event.code??'?')+']\x1b[0m');renderTabs();renderStatus();if(config.auto_reconnect&&tab.mode==='ssh'&&transportLost(event.code,tab.tail)&&tab.retries<3){const delay=2000*2**tab.retries++;tab.state='reconnecting';tab.term.writeln('\r\n[OrigamiShell] Reconnexion dans '+delay/1000+' s (tentative '+tab.retries+'/3). Aucune commande ne sera rejouée.');renderTabs();renderStatus();tab.reconnectTimer=setTimeout(()=>{tab.reconnectTimer=null;if(tabs.has(tab.id)&&config.auto_reconnect&&tab.runId===run){tab.queue=Promise.resolve();start(tab,manual,true);}else if(tabs.has(tab.id)){tab.state='closed';renderTabs();renderStatus();}},delay);}}};try{
+async function start(tab,manual=false,automatic=false){if(!isDesktop){tab.state='error';tab.term.writeln('\x1b[33mMode aperçu : lancez OrigamiShell via Tauri pour ouvrir un vrai terminal.\x1b[0m');renderTabs();renderStatus();return;}const run=crypto.randomUUID();tab.runId=run;tab.tail='';tab.decoder=new TextDecoder();tab.state='connecting';renderTabs();renderStatus();fit(tab);const output=new Channel();output.onmessage=event=>{if(tab.runId!==run||!tabs.has(tab.id))return;if(event.type==='data'){const bytes=bytesFromBase64(event.base64);tab.tail=(tab.tail+tab.decoder.decode(bytes,{stream:true})).slice(-8192);tab.term.write(bytes,()=>tab.color.schedule());}else if(event.type==='error'){tab.term.writeln('\r\n[OrigamiShell] '+String(event.message).replace(/[\x00-\x1f\x7f]/g,''));}else if(event.type==='exit'){tab.state='closed';tab.term.writeln('\r\n\x1b[90m[Session terminée · code '+(event.code??'?')+']\x1b[0m');renderTabs();renderStatus();if(!tab.closing&&!tab.restarting&&config.auto_reconnect&&tab.mode==='ssh'&&transportLost(event.code,tab.tail)&&tab.retries<3){const delay=2000*2**tab.retries++;tab.state='reconnecting';tab.term.writeln('\r\n[OrigamiShell] Reconnexion dans '+delay/1000+' s (tentative '+tab.retries+'/3). Aucune commande ne sera rejouée.');renderTabs();renderStatus();tab.reconnectTimer=setTimeout(()=>{tab.reconnectTimer=null;if(tabs.has(tab.id)&&config.auto_reconnect&&tab.runId===run){tab.queue=Promise.resolve();start(tab,manual,true);}else if(tabs.has(tab.id)){tab.state='closed';renderTabs();renderStatus();}},delay);}}};try{
 if(tab.host?.credential_id&&!manual){
   const status=await invoke('vault_status');
   if(!status.unlocked&&(automatic||!await vaultUI.ensureUnlocked()))throw new Error('Coffre verrouillé. Cliquez sur Reconnecter pour le déverrouiller.');
-  if(!tabs.has(tab.id)||tab.runId!==run)return;
+  if(!tabs.has(tab.id)||tab.runId!==run||tab.closing)return;
   tab.term.writeln('[OrigamiShell] Authentification via le coffre. Si le serveur est inconnu, utilisez le bouton Connexion manuelle pour vérifier son empreinte.');
 }
 await invoke('session_open',{request:{id:run,mode:tab.mode,host:tab.host,rows:tab.term.rows,cols:tab.term.cols,manual_auth:manual},output});if(!tabs.has(tab.id)||tab.runId!==run){await invoke('session_close',{id:run});return;}if(tab.state==='connecting')tab.state='running';}catch(e){if(tab.runId===run){tab.state='error';tab.term.writeln('\r\n[OrigamiShell] '+String(e).replace(/[\x00-\x1f\x7f]/g,''));}}renderTabs();renderStatus();fit(tab);}
 function openSession(mode,host=null){const tab=createTab(mode,host);active=tab.id;showPanels();start(tab);return tab;}
-async function restart(tab,manual=false){clearTimeout(tab.reconnectTimer);tab.reconnectTimer=null;tab.retries=0;tab.color.clear();const id=tab.runId;tab.runId=null;tab.state='connecting';if(id&&isDesktop)try{await invoke('session_close',{id});}catch(e){notify('Fermeture impossible : '+e,true);return;}if(!tabs.has(tab.id))return;tab.term.reset();tab.queue=Promise.resolve();start(tab,manual);}
-function closeTab(id){const tab=tabs.get(id);if(!tab)return;const run=tab.runId;tab.runId=null;clearTimeout(tab.reconnectTimer);tab.color.dispose();tabs.delete(id);if(run&&isDesktop)invoke('session_close',{id:run}).catch(e=>notify('Fermeture impossible : '+e,true));tab.observer.disconnect();tab.term.dispose();tab.panel.remove();if(active===id)active=[...tabs.keys()].at(-1)||null;if(secondary===id)secondary=null;showPanels();}
+async function restart(tab,manual=false){if(tab.restarting||tab.closing)return;tab.restarting=true;const id=tab.runId;if(id&&isDesktop)try{await invoke('session_close',{id});}catch(e){tab.restarting=false;notify('Fermeture impossible : '+e,true);return;}tab.restarting=false;clearTimeout(tab.reconnectTimer);tab.reconnectTimer=null;tab.retries=0;tab.color.clear();tab.runId=null;tab.state='connecting';if(!tabs.has(tab.id))return;tab.term.reset();tab.queue=Promise.resolve();start(tab,manual);}
+async function closeTab(id){const tab=tabs.get(id);if(!tab||tab.closing)return;tab.closing=true;const run=tab.runId;if(run&&isDesktop)try{await invoke('session_close',{id:run});}catch(e){tab.closing=false;notify('Fermeture impossible : '+e,true);return;}tab.runId=null;clearTimeout(tab.reconnectTimer);tab.color.dispose();tabs.delete(id);tab.observer.disconnect();tab.term.dispose();tab.panel.remove();if(active===id)active=[...tabs.keys()].at(-1)||null;if(secondary===id)secondary=null;showPanels();}
 function toggleSplit(){if(secondary){secondary=null;showPanels();return;}if(!active){notify('Ouvrez deux sessions pour les afficher côte à côte.');return;}const other=[...tabs.keys()].reverse().find(id=>active!==id);if(other){secondary=other;showPanels();}else{notify('Ouvrez une seconde session.');}}
 function openSftp(){remoteUI.openFiles();}
 function saveWorkspace(){const ids=[...new Set([...tabs.values()].filter(t=>t.mode==='ssh'&&t.host&&config.hosts.some(h=>h.id===t.host.id)).map(t=>t.host.id))];if(!ids.length){notify('Ouvrez au moins une connexion SSH enregistrée.');return;}$('#workspace-name').value='';$('#workspace-detail').textContent=ids.length+' connexion(s) à restaurer.';$('#workspace-dialog').showModal();}
@@ -201,7 +218,19 @@ $('#crt-effects').onchange=e=>{config.crt_effects=e.target.checked;applyTheme();
 $('#workspace-form').onsubmit=e=>{e.preventDefault();const name=$('#workspace-name').value.trim();const ids=[...new Set([...tabs.values()].filter(t=>t.mode==='ssh'&&t.host&&config.hosts.some(h=>h.id===t.host.id)).map(t=>t.host.id))];if(!name||!ids.length)return;config.workspaces.push({id:crypto.randomUUID(),name,hosts:ids});save();chooseView('workspaces');$('#workspace-dialog').close();};
 window.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();chooseView('all');$('#host-search').focus();}});
 $('#vault-idle').onchange=e=>{config.vault_idle_minutes=Number(e.target.value);save();};
-let cloudBusy=false;
+async function loadRemember(){
+  const checkbox=$('#vault-remember-system'),hint=$('#vault-remember-status');
+  checkbox.disabled=true;if(!isDesktop)return;
+  try{const r=await invoke('vault_status');checkbox.checked=!!r.remembered;checkbox.disabled=!r.keyring_available&&!r.remembered;
+    hint.textContent=r.keyring_available?'Le trousseau Linux doit être déverrouillé. Le mot de passe maître reste nécessaire si le trousseau est indisponible.':'Trousseau indisponible : installez libsecret-tools et activez un service Secret Service (GNOME Keyring ou compatible).';
+  }catch(e){hint.textContent=String(e);}
+}
+$('#vault-remember-system').onchange=async e=>{
+  const checkbox=e.target,enabled=checkbox.checked;checkbox.disabled=true;
+  try{if(enabled&&!await vaultUI.ensureUnlocked())throw Error('Déverrouillage annulé.');await invoke('vault_remember',{enabled});notify(enabled?'Déverrouillage au démarrage activé.':'Déverrouillage automatique désactivé.');}
+  catch(e){notify(String(e),true);}finally{await loadRemember();}
+};
+let cloudBusy=false,cloudLoginRunning=false,cloudLoginGeneration=0;
 function cloudInput(){
   const url=$('#cloud-url').value.trim().replace(/\/+$/,'');
   const username=$('#cloud-user').value.trim();
@@ -209,38 +238,74 @@ function cloudInput(){
   return {url,username};
 }
 function cloudStatus(text,error=false){const e=$('#cloud-result');e.textContent=text;e.classList.toggle('form-error',error);}
+function loadCloudSettings(){
+  $('#cloud-mode').value=config.cloud_mode||'nextcloud';$('#cloud-folder').value=config.cloud_folder||'';$('#cloud-url').value=config.cloud_url||'';$('#cloud-user').value=config.cloud_username||'';
+  $('#cloud-server').value=(config.cloud_url||'').split('/remote.php/dav/')[0];renderCloudMode();
+}
+function renderCloudMode(){
+  const folder=$('#cloud-mode').value==='folder';$('#cloud-folder-fields').hidden=!folder;$('#cloud-nextcloud-fields').hidden=folder;$('#cloud-restore-pick').hidden=!folder;
+  $('#cloud-restore-name').placeholder=folder?'/chemin/sauvegarde.osb':'origamishell-… .osb';
+}
+$('#cloud-mode').onchange=()=>{config.cloud_mode=$('#cloud-mode').value;$('#cloud-restore-name').value='';$('#cloud-apply-restore').hidden=true;renderCloudMode();save();};
+$('#cloud-folder').onchange=()=>{config.cloud_folder=$('#cloud-folder').value.trim();save();};
+$('#cloud-folder-pick').onclick=async()=>{try{const path=await pickFile({directory:true,multiple:false,title:'Dossier de sauvegarde'});if(path){$('#cloud-folder').value=path;config.cloud_folder=path;save();}}catch(e){cloudStatus(String(e),true);}};
+$('#cloud-restore-pick').onclick=async()=>{try{const path=await pickFile({directory:false,multiple:false,filters:[{name:'Sauvegarde OrigamiShell',extensions:['osb']}]});if(path)$('#cloud-restore-name').value=path;}catch(e){cloudStatus(String(e),true);}};
+async function persistCloud(){save();await configSaving;if($('#save-state').textContent==='Erreur de sauvegarde')throw Error('Impossible d’enregistrer les préférences cloud.');}
 async function cloudOperation(fn){
   if(cloudBusy)return;if(!isDesktop){cloudStatus('La sauvegarde nécessite OrigamiShell desktop.',true);return;}
-  cloudBusy=true;for(const id of ['cloud-backup','cloud-restore','cloud-forget','cloud-apply-restore'])$('#'+id).disabled=true;
+  cloudBusy=true;const ids=['cloud-backup','cloud-restore','cloud-forget','cloud-apply-restore','cloud-sso','cloud-mode','cloud-folder-pick','cloud-restore-pick'];for(const id of ids)$('#'+id).disabled=true;
   try{await fn();}catch(e){cloudStatus(String(e),true);notify(String(e),true);}
-  finally{cloudBusy=false;for(const id of ['cloud-backup','cloud-restore','cloud-forget','cloud-apply-restore'])$('#'+id).disabled=false;$('#cloud-password').value='';$('#cloud-restore-master').value='';}
+  finally{cloudBusy=false;for(const id of ids)$('#'+id).disabled=false;$('#cloud-password').value='';$('#cloud-restore-master').value='';}
 }
+async function cancelCloudLogin(){
+  cloudLoginGeneration++;cloudLoginRunning=false;$('#cloud-sso-cancel').hidden=true;cloudStatus('Autorisation annulée.');
+  try{await invoke('cloud_login_cancel');}catch(e){cloudStatus(String(e),true);}
+}
+$('#cloud-sso-cancel').onclick=cancelCloudLogin;
+$('#cloud-sso').onclick=()=>cloudOperation(async()=>{
+  const base=$('#cloud-server').value.trim();if(!base.startsWith('https://'))throw Error('Indiquez une adresse HTTPS Nextcloud.');
+  if(!await vaultUI.ensureUnlocked())throw Error('Déverrouillage annulé.');
+  const generation=++cloudLoginGeneration;cloudLoginRunning=true;$('#cloud-sso-cancel').hidden=false;
+  try{
+    await invoke('cloud_login_start',{base});cloudStatus('Autorisez OrigamiShell dans votre navigateur. En attente de votre accord…');
+    while(generation===cloudLoginGeneration){
+      await new Promise(resolve=>setTimeout(resolve,3000));if(generation!==cloudLoginGeneration)return;
+      const r=await invoke('cloud_login_poll');if(generation!==cloudLoginGeneration)return;
+      if(r.pending)continue;
+      config.cloud_mode='nextcloud';config.cloud_url=r.url;config.cloud_username=r.username;loadCloudSettings();await persistCloud();
+      cloudStatus('OrigamiShell autorisé. Le dossier OrigamiShell est prêt à recevoir les sauvegardes.');notify('Connexion Nextcloud autorisée.');return;
+    }
+  }finally{cloudLoginRunning=false;$('#cloud-sso-cancel').hidden=true;}
+});
 $('#cloud-backup').onclick=()=>cloudOperation(async()=>{
-  const target=cloudInput();const remember=$('#cloud-remember').checked;
   if(!await vaultUI.ensureUnlocked())throw Error('Déverrouillage du coffre annulé.');
-  config.cloud_url=target.url;config.cloud_username=target.username;save();await configSaving;if($('#save-state').textContent==='Erreur de sauvegarde')throw Error('Impossible d’enregistrer les préférences cloud.');
+  config.cloud_mode=$('#cloud-mode').value;
+  if(config.cloud_mode==='folder'){
+    const folder=$('#cloud-folder').value.trim();if(!folder.startsWith('/'))throw Error('Choisissez un dossier absolu existant.');
+    config.cloud_folder=folder;await persistCloud();cloudStatus('Écriture de la sauvegarde chiffrée…');
+    const r=await invoke('cloud_backup_folder',{folder});$('#cloud-restore-name').value=folder.replace(/\/+$/,'')+'/'+r.filename;
+    cloudStatus('Sauvegarde chiffrée enregistrée :\n'+r.filename+'\nVotre client cloud la synchronisera.');notify('Sauvegarde terminée.');return;
+  }
+  const target=cloudInput(),remember=$('#cloud-remember').checked;
+  config.cloud_url=target.url;config.cloud_username=target.username;await persistCloud();
   cloudStatus('Chiffrement et envoi en cours…');
   let password=$('#cloud-password').value;$('#cloud-password').value='';
-  try{
-    const r=await invoke('cloud_backup',{...target,password,remember});
-    $('#cloud-restore-name').value=r.filename;
-    cloudStatus('Sauvegarde chiffrée enregistrée sur Nextcloud :\n'+r.filename);
-    notify('Sauvegarde Nextcloud terminée.');
-  }finally{password='';}
+  try{const r=await invoke('cloud_backup',{...target,password,remember});$('#cloud-restore-name').value=r.filename;cloudStatus('Sauvegarde chiffrée enregistrée sur Nextcloud :\n'+r.filename);notify('Sauvegarde Nextcloud terminée.');}finally{password='';}
 });
 $('#cloud-forget').onclick=()=>cloudOperation(async()=>{
   if(!await vaultUI.ensureUnlocked())throw Error('Déverrouillage annulé.');
-  await invoke('cloud_forget');cloudStatus('Mot de passe d’application oublié.');
+  await invoke('cloud_forget');cloudStatus('Autorisation locale oubliée. Révoquez aussi l’appareil dans les paramètres de sécurité Nextcloud si nécessaire.');
 });
 $('#cloud-restore').onclick=()=>cloudOperation(async()=>{
-  const target=cloudInput(),filename=$('#cloud-restore-name').value.trim();
+  const filename=$('#cloud-restore-name').value.trim();
   if(!filename||!$('#cloud-restore-master').value)throw Error('Indiquez le fichier .osb et son mot de passe maître.');
   let password=$('#cloud-password').value,master=$('#cloud-restore-master').value;$('#cloud-password').value='';$('#cloud-restore-master').value='';
   try{
-    if(!password&&!await vaultUI.ensureUnlocked())throw Error('Saisissez le mot de passe d’application Nextcloud.');
-    $('#cloud-apply-restore').hidden=true;cloudStatus('Téléchargement et vérification de la sauvegarde…');
-    const r=await invoke('cloud_prepare_restore',{...target,password,filename,master});
-    cloudStatus('Sauvegarde vérifiée. Fichiers préparés dans :\n'+r.folder+'\nFermez les sessions ouvertes puis cliquez sur Restaurer maintenant.');$('#cloud-apply-restore').hidden=false;
+    $('#cloud-apply-restore').hidden=true;cloudStatus('Vérification de la sauvegarde…');
+    let r;
+    if($('#cloud-mode').value==='folder')r=await invoke('cloud_prepare_restore_file',{path:filename,master});
+    else{const target=cloudInput();if(!password&&!await vaultUI.ensureUnlocked())throw Error('Saisissez le mot de passe d’application Nextcloud.');r=await invoke('cloud_prepare_restore',{...target,password,filename,master});}
+    cloudStatus('Sauvegarde vérifiée. Fichiers préparés dans :\n'+r.folder+'\nFermez les sessions et éditeurs puis cliquez sur Restaurer maintenant.');$('#cloud-apply-restore').hidden=false;
   }finally{password='';master='';}
 });
 $('#cloud-apply-restore').onclick=()=>cloudOperation(async()=>{
@@ -249,8 +314,10 @@ $('#cloud-apply-restore').onclick=()=>cloudOperation(async()=>{
   await configSaving;
   const previous=await invoke('cloud_apply_restore');
   config=await invoke('load_config');configReady=true;applyTheme();renderSidebar();renderRail();showPanels();
-  $('#vault-idle').value=String(config.vault_idle_minutes??30);$('#cloud-url').value=config.cloud_url||'';$('#cloud-user').value=config.cloud_username||'';
+  $('#vault-idle').value=String(config.vault_idle_minutes??30);loadCloudSettings();loadRemember();
   $('#cloud-apply-restore').hidden=true;cloudStatus('Restauration terminée. Le coffre est verrouillé. Copie précédente :\n'+previous);notify('Configuration restaurée.');
 });
 async function init(){try{if(isDesktop){config=await invoke('load_config');$('#save-state').textContent='Enregistré localement';}else{$('#save-state').textContent='Aperçu web';}configReady=true;applyTheme();renderSidebar();}catch(e){$('#save-state').textContent='Configuration indisponible';notify('Chargement impossible : '+e,true);}renderRail();showPanels();}
 init();
+
+}

@@ -1,7 +1,7 @@
 //! HTTPS-only Nextcloud WebDAV snapshot transport. No secrets in command arguments or environment.
 use crate::{err,Result};
 use serde::{Deserialize,Serialize};
-use std::{io::Write, path::Path, process::{Command,Stdio}, time::{SystemTime,UNIX_EPOCH}};
+use std::{io::Write, path::Path, process::{Command,Stdio}, time::{SystemTime,UNIX_EPOCH,Instant,Duration}};
 use zeroize::{Zeroize,ZeroizeOnDrop,Zeroizing};
 use crate::vault::MAX_BACKUP;
 
@@ -24,7 +24,7 @@ pub fn normalize_url(url:&str)->Result<String>{
     }
     Ok(trimmed.into())
 }
-fn valid_filename(filename:&str)->bool{
+pub fn valid_filename(filename:&str)->bool{
     filename.starts_with("origamishell-")&&filename.ends_with(".osb")&&filename.len()<=100&&filename.bytes().all(|c|c.is_ascii_alphanumeric()||b"-.".contains(&c))&&!filename.contains("..")
 }
 pub fn validate_credential(credential:&SavedCredential)->Result<()> {
@@ -74,16 +74,38 @@ fn request(credential:&SavedCredential,filename:&str,upload:Option<&Path>,downlo
         _=>format!("Échec WebDAV (HTTP {status})")
     })
 }
-pub fn upload(credential:&SavedCredential,bytes:&[u8])->Result<BackupResult>{
-    if bytes.len() as u64>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
+fn new_filename()->Result<String>{
     let mut suffix=[0u8;8];getrandom::getrandom(&mut suffix).map_err(err)?;
     let nonce:String=suffix.iter().map(|b|format!("{b:02x}")).collect();
     let time=SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_secs();
-    let filename=format!("origamishell-{time}-{nonce}.osb");
+    Ok(format!("origamishell-{time}-{nonce}.osb"))
+}
+pub fn upload(credential:&SavedCredential,bytes:&[u8])->Result<BackupResult>{
+    if bytes.len() as u64>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
+    let filename=new_filename()?;
     let mut temp=tempfile::NamedTempFile::new().map_err(err)?;
     temp.write_all(bytes).map_err(err)?;temp.as_file().sync_all().map_err(err)?;
     request(credential,&filename,Some(temp.path()),None)?;
     Ok(BackupResult{filename,bytes:bytes.len() as u64})
+}
+/// A provider-independent synced folder, never the active vault/config files.
+pub fn write_folder(folder:&Path,bytes:&[u8])->Result<BackupResult>{
+    if !folder.is_absolute()||!folder.is_dir(){return Err("Choisissez un dossier synchronisé existant".into())}
+    if bytes.len() as u64>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
+    let filename=new_filename()?;
+    let mut tmp=tempfile::NamedTempFile::new_in(folder).map_err(err)?;
+    tmp.write_all(bytes).map_err(err)?;tmp.as_file().sync_all().map_err(err)?;
+    tmp.persist_noclobber(folder.join(&filename)).map_err(err)?;
+    Ok(BackupResult{filename,bytes:bytes.len() as u64})
+}
+pub fn read_folder_file(path:&Path)->Result<Vec<u8>>{
+    if !path.is_absolute()||path.extension().and_then(|x|x.to_str())!=Some("osb"){return Err("Choisissez une sauvegarde .osb".into())}
+    let file=std::fs::File::open(path).map_err(err)?;
+    if !file.metadata().map_err(err)?.is_file(){return Err("Fichier de sauvegarde invalide".into())}
+    use std::io::Read;
+    let mut bytes=Vec::new();file.take(MAX_BACKUP+1).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
+    Ok(bytes)
 }
 pub fn download(credential:&SavedCredential,filename:&str)->Result<Vec<u8>>{
     let temp=tempfile::NamedTempFile::new().map_err(err)?;
@@ -91,9 +113,116 @@ pub fn download(credential:&SavedCredential,filename:&str)->Result<Vec<u8>>{
     if std::fs::metadata(temp.path()).map_err(err)?.len()>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
     std::fs::read(temp.path()).map_err(err)
 }
+// Nextcloud Login Flow v2. The browser handles SSO/MFA; only the poll token and
+// resulting application credential are handled by the native backend.
+pub struct LoginFlow{token:Zeroizing<String>,endpoint:String,origin:String,started:Instant}
+#[derive(Deserialize)]struct LoginInit{poll:PollInit,login:String}
+#[derive(Deserialize)]struct PollInit{token:String,endpoint:String}
+#[derive(Deserialize,Zeroize,ZeroizeOnDrop)]
+#[serde(rename_all="camelCase")]
+struct LoginResult{server:String,login_name:String,app_password:String}
+fn origin(url:&str)->Result<String>{
+    let rest=url.strip_prefix("https://").ok_or("Une URL HTTPS Nextcloud est requise")?;
+    let host=rest.split('/').next().unwrap_or("");
+    if url.len()>4096||host.is_empty()||!host.bytes().all(|b|b.is_ascii_alphanumeric()||b".-:[]".contains(&b))||
+        url.chars().any(|c|c.is_whitespace()||c.is_control()||matches!(c,'#'|'?'|'\\')){
+        return Err("Adresse HTTPS Nextcloud invalide".into())
+    }
+    Ok(format!("https://{}",host.to_ascii_lowercase()))
+}
+pub fn normalize_base(base:&str)->Result<String>{
+    let value=base.trim().trim_end_matches('/');
+    let value=value.split_once("/remote.php/dav/").map(|(root,_)|root).unwrap_or(value);
+    origin(value)?;
+    Ok(value.into())
+}
+fn encode_segment(value:&str)->String{
+    let mut out=String::new();
+    for b in value.bytes(){if b.is_ascii_alphanumeric()||b"-._~".contains(&b){out.push(b as char)}else{out.push_str(&format!("%{b:02X}"))}}
+    out
+}
+fn curl_small(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredential>,ocs:bool)->Result<(u16,Zeroizing<Vec<u8>>)>{
+    if ocs{origin(url.strip_suffix("?format=json").ok_or("Requête OCS invalide")?)?;}else{origin(url)?;}
+    let mut curl=Command::new("/usr/bin/curl");
+    curl.args(["-q","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","25","--max-filesize","65536","--user-agent","OrigamiShell","--write-out","%{http_code}","--request",method,"--url",url]);
+    if ocs{curl.args(["--header","OCS-APIRequest: true","--header","Accept: application/json"]);}
+    let auth_data=auth.map(auth_config).transpose()?;
+    if auth.is_some(){curl.args(["--config","-","--basic"]);}
+    if input.is_some(){curl.args(["--data-urlencode","token@-"]);}
+    else if method=="POST"{curl.args(["--data",""]);}
+    let payload=input.or(auth_data.as_ref().map(|x|x.as_slice()));
+    let mut child=curl.stdin(if payload.is_some(){Stdio::piped()}else{Stdio::null()}).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?;
+    if let Some(data)=payload{
+        if let Some(mut stdin)=child.stdin.take(){if stdin.write_all(data).is_err(){let _=child.kill();let _=child.wait();return Err("Impossible d’envoyer la requête Nextcloud".into())}}
+    }
+    let output=child.wait_with_output().map_err(err)?;
+    let mut bytes=Zeroizing::new(output.stdout);
+    if !output.status.success()||bytes.len()<3||bytes.len()>65539{return Err("Connexion Nextcloud impossible (réseau, TLS ou réponse invalide).".into())}
+    let end=bytes.len()-3;
+    let status=std::str::from_utf8(&bytes[end..]).ok().and_then(|x|x.parse::<u16>().ok()).ok_or("Réponse HTTP invalide")?;
+    bytes.truncate(end);
+    Ok((status,bytes))
+}
+fn parse_login(base:&str,body:&[u8])->Result<(LoginFlow,String)>{
+    let init:LoginInit=serde_json::from_slice(body).map_err(|_|"Réponse Login Flow Nextcloud invalide")?;
+    let expected=origin(base)?;
+    if origin(&init.poll.endpoint)?!=expected||origin(&init.login)?!=expected||init.poll.token.is_empty()||init.poll.token.len()>2048||init.poll.token.chars().any(char::is_control){
+        return Err("Nextcloud a retourné une autre origine ou un jeton invalide. Indiquez son URL HTTPS publique définitive.".into())
+    }
+    Ok((LoginFlow{token:Zeroizing::new(init.poll.token),endpoint:init.poll.endpoint,origin:expected,started:Instant::now()},init.login))
+}
+pub fn begin_login(base:&str)->Result<LoginFlow>{
+    let base=normalize_base(base)?;
+    let (status,body)=curl_small(&format!("{base}/index.php/login/v2"),"POST",None,None,false)?;
+    if status!=200{return Err(format!("Impossible d’initier l’autorisation Nextcloud (HTTP {status})."))}
+    let (flow,login)=parse_login(&base,&body)?;
+    let mut browser=Command::new("/usr/bin/xdg-open").arg(login).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e|format!("Navigateur système indisponible : {e}"))?;
+    std::thread::spawn(move||{let _=browser.wait();});
+    Ok(flow)
+}
+pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
+    if flow.started.elapsed()>=Duration::from_secs(20*60){return Err("Autorisation Nextcloud expirée ; recommencez.".into())}
+    let (status,body)=curl_small(&flow.endpoint,"POST",Some(flow.token.as_bytes()),None,false)?;
+    if status==404{return Ok(None)}
+    if status!=200{return Err(format!("Autorisation Nextcloud refusée (HTTP {status})."))}
+    let result:LoginResult=serde_json::from_slice(&body).map_err(|_|"Réponse d’autorisation Nextcloud invalide")?;
+    let server=normalize_base(&result.server)?;
+    if origin(&server)?!=flow.origin{return Err("Le serveur autorisé a changé d’origine ; jeton refusé".into())}
+    let mut credential=SavedCredential{url:format!("{server}/remote.php/dav/files/{}",encode_segment(&result.login_name)),username:result.login_name.clone(),password:result.app_password.clone()};
+    validate_credential(&credential)?;
+    // The login name can be an email address. Resolve the real WebDAV user id.
+    // Explicit JSON response for the profile endpoint; never add a query to WebDAV credentials.
+    let uid_url=format!("{server}/ocs/v2.php/cloud/user?format=json");
+    let (status,body)=curl_small(&uid_url,"GET",None,Some(&credential),true)?;
+    if status!=200{return Err(format!("Impossible d’identifier le dossier WebDAV (HTTP {status})."))}
+    let data:serde_json::Value=serde_json::from_slice(&body).map_err(|_|"Réponse du profil Nextcloud invalide")?;
+    let uid=data.pointer("/ocs/data/id").and_then(|v|v.as_str()).filter(|v|!v.is_empty()&&v.len()<=200).ok_or("Identifiant WebDAV Nextcloud absent")?;
+    credential.url=format!("{server}/remote.php/dav/files/{}/OrigamiShell",encode_segment(uid));
+    let (status,_)=curl_small(&credential.url,"MKCOL",None,Some(&credential),false)?;
+    if !matches!(status,201|405){return Err(format!("Création du dossier OrigamiShell refusée (HTTP {status}). Créez-le dans Nextcloud Fichiers."))}
+    Ok(Some(credential))
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn folder_backup_roundtrip(){
+        let folder=tempfile::tempdir().unwrap();
+        let data=b"encrypted test bytes";
+        let a=write_folder(folder.path(),data).unwrap();
+        let b=write_folder(folder.path(),data).unwrap();
+        assert_ne!(a.filename,b.filename);
+        assert_eq!(read_folder_file(&folder.path().join(a.filename)).unwrap(),data);
+        assert!(read_folder_file(&folder.path().join("not-a-backup.txt")).is_err());
+    }
+    #[test]fn login_flow_validates_origin(){
+        let valid=br#"{"poll":{"token":"opaque","endpoint":"https://cloud.example/index.php/login/v2/poll"},"login":"https://cloud.example/index.php/login/v2/flow/opaque"}"#;
+        assert!(parse_login("https://cloud.example",valid).is_ok());
+        let invalid=br#"{"poll":{"token":"opaque","endpoint":"https://evil.example/poll"},"login":"https://cloud.example/login"}"#;
+        assert!(parse_login("https://cloud.example",invalid).is_err());
+        assert_eq!(encode_segment("a+b@e.fr"),"a%2Bb%40e.fr");
+        assert!(origin("https://user@cloud.example").is_err());
+    }
     #[test]fn validates_webdav_and_filename(){
         assert_eq!(normalize_url("https://cloud.example/remote.php/dav/files/demo/OrigamiShell/").unwrap(),"https://cloud.example/remote.php/dav/files/demo/OrigamiShell");
         assert!(normalize_url("http://cloud.example/remote.php/dav/files/demo").is_err());

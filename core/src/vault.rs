@@ -22,7 +22,7 @@ pub struct Secret {
 #[derive(Serialize)]
 pub struct SecretInfo { pub id: String, pub label: String, pub username: String, pub kind: String }
 #[derive(Serialize)]
-pub struct VaultStatus { pub exists: bool, pub unlocked: bool, pub idle_minutes: u16 }
+pub struct VaultStatus { pub exists: bool, pub unlocked: bool, pub idle_minutes: u16, pub remembered:bool, pub keyring_available:bool }
 struct Unlocked {
     key: Zeroizing<[u8; 32]>, salt: [u8; 16], records: Vec<Secret>, at: Instant, revision: Vec<u8>,
 }
@@ -55,17 +55,22 @@ fn encode_vault(key: &[u8;32],salt:&[u8;16], records:&[Secret]) -> Result<Vec<u8
     if bytes.len() as u64>MAX_FILE {return Err("Coffre trop volumineux".into())}
     Ok(bytes)
 }
-fn open_vault(bytes:&[u8],password:&str) -> Result<Unlocked> {
+fn open_vault_with_key(bytes:&[u8],key:Zeroizing<[u8;32]>) -> Result<Unlocked> {
     let env:Envelope=serde_json::from_slice(bytes).map_err(|_|"Format du coffre invalide")?;
     if env.version!=1{return Err("Version du coffre non prise en charge".into())}
     let salt=decode::<16>(&env.salt)?;
     let nonce=decode::<24>(&env.nonce)?;
     let encrypted=STANDARD.decode(env.ciphertext).map_err(err)?;
-    let key=derive(password,&salt)?;
     let plain=Zeroizing::new(cipher(&key).decrypt(XNonce::from_slice(&nonce),Payload{msg:&encrypted,aad:AAD}).map_err(|_|"Mot de passe incorrect ou coffre endommagé")?);
     let records:Vec<Secret>=serde_json::from_slice(&plain).map_err(|_|"Contenu du coffre invalide")?;
     for record in &records { validate(record)?; }
     Ok(Unlocked{key,salt,records,at:Instant::now(),revision:bytes.to_vec()})
+}
+fn open_vault(bytes:&[u8],password:&str) -> Result<Unlocked> {
+    let env:Envelope=serde_json::from_slice(bytes).map_err(|_|"Format du coffre invalide")?;
+    if env.version!=1{return Err("Version du coffre non prise en charge".into())}
+    let salt=decode::<16>(&env.salt)?;
+    open_vault_with_key(bytes,derive(password,&salt)?)
 }
 fn read_checked(path:&Path)->Result<Vec<u8>>{
     if fs::metadata(path).map_err(err)?.len()>MAX_FILE{return Err("Coffre trop volumineux".into())}
@@ -99,8 +104,60 @@ impl Vault {
         self.idle_minutes=minutes;self.expire();Ok(())
     }
     pub fn expire(&mut self){if self.idle_minutes!=0 && self.unlocked.as_ref().is_some_and(|v|v.at.elapsed()>=Duration::from_secs(u64::from(self.idle_minutes)*60)){self.lock();}}
-    pub fn status(&mut self)->VaultStatus{self.expire();VaultStatus{exists:self.path.exists(),unlocked:self.unlocked.is_some(),idle_minutes:self.idle_minutes}}
+    pub fn status(&mut self)->VaultStatus{self.expire();VaultStatus{exists:self.path.exists(),unlocked:self.unlocked.is_some(),idle_minutes:self.idle_minutes,remembered:self.keyring_marker().exists(),keyring_available:crate::keyring::available()}}
     pub fn lock(&mut self){self.unlocked=None;}
+    // Per-device opt-in marker; never included in a cloud snapshot. Contains only an identifier.
+    fn keyring_marker(&self)->PathBuf{self.path.with_file_name("vault-keyring.enabled")}
+    fn keyring_id(&self,salt:&[u8;16])->String{
+        use sha2::{Digest,Sha256};
+        let mut h=Sha256::new();h.update(b"OrigamiShell OS keyring v1");h.update(self.path.as_os_str().as_encoded_bytes());h.update(salt);
+        format!("{:x}",h.finalize())
+    }
+    fn marker_id(&self)->Result<Option<String>>{
+        let path=self.keyring_marker();
+        match fs::metadata(&path){
+            Ok(m) if m.len()<=64=>{
+                let id=fs::read_to_string(path).map_err(err)?;
+                if id.len()==64&&id.bytes().all(|b|b.is_ascii_hexdigit()){Ok(Some(id))}else{Err("Marqueur du trousseau invalide".into())}
+            }
+            Ok(_)=>Err("Marqueur du trousseau invalide".into()),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),
+            Err(e)=>Err(err(e))
+        }
+    }
+    pub fn remember_in_keyring(&mut self,enabled:bool)->Result<()> {
+        let marker=self.keyring_marker();
+        let previous=self.marker_id()?;
+        if !enabled{
+            // Disable the automatic access locally even if the external keyring
+            // cannot be reached; never claim that a stale key was erased.
+            if let Some(id)=previous{
+                fs::remove_file(marker).map_err(err)?;
+                if crate::keyring::clear(&id).is_err(){return Err("Déverrouillage automatique désactivé. Suppression de la clé impossible : retirez l’entrée OrigamiShell dans votre trousseau Linux.".into())}
+            }
+            return Ok(())
+        }
+        let (salt,key)={let data=self.access()?;(data.salt,Zeroizing::new(STANDARD.encode(&*data.key)))};
+        let id=self.keyring_id(&salt);
+        if let Some(previous)=previous.as_ref(){if previous!=&id{let _=crate::keyring::clear(previous);}}
+        crate::keyring::store(&id,key.as_bytes())?;
+        if let Err(e)=atomic_write(&marker,id.as_bytes(),false){let _=crate::keyring::clear(&id);return Err(e)}
+        Ok(())
+    }
+    /// Only call at application startup. Manual/idle lock never reopens automatically.
+    pub fn unlock_from_keyring(&mut self)->Result<bool>{
+        if self.unlocked.is_some(){return Ok(true)}
+        let Some(id)=self.marker_id()? else{return Ok(false)};
+        let bytes=read_checked(&self.path)?;
+        let env:Envelope=serde_json::from_slice(&bytes).map_err(err)?;
+        let salt=decode::<16>(&env.salt)?;
+        if id!=self.keyring_id(&salt){return Ok(false)}
+        let value=crate::keyring::lookup(&id)?;
+        let encoded=std::str::from_utf8(&value).map_err(|_|"Clé du trousseau invalide")?.trim();
+        let key=Zeroizing::new(decode::<32>(encoded)?);
+        self.unlocked=Some(open_vault_with_key(&bytes,key)?);
+        Ok(true)
+    }
     pub fn create(&mut self,password:String)->Result<()>{
         let password=Zeroizing::new(password);
         if self.path.exists(){return Err("Le coffre existe déjà".into())}
@@ -246,6 +303,13 @@ impl Vault {
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn derived_key_opens_authenticated_vault(){
+        let key=Zeroizing::new([42u8;32]);
+        let salt=[1u8;16];let bytes=encode_vault(&key,&salt,&[]).unwrap();
+        assert!(open_vault_with_key(&bytes,Zeroizing::new([42u8;32])).is_ok());
+        assert!(open_vault_with_key(&bytes,Zeroizing::new([43u8;32])).is_err());
+    }
+
     use super::*;
     #[test]fn selectable_lock_and_snapshot(){
         let dir=tempfile::tempdir().unwrap();let path=dir.path().join("vault.json");
