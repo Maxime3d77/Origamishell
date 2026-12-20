@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.1-alpha
+- Menu contextuel des onglets : duplication d’une connexion SSH dans un nouveau terminal, rattachement explicite au même tmux, reconnexion et fermeture. Accessible au clavier.
+
 ## 0.6.0-alpha
 - SSH : snippets, sessions persistantes tmux et passphrase facultative des clés OpenSSH dans le coffre.
 - Interface : Ctrl+K, onglets réorganisables, panneaux redimensionnables, dossiers imbriqués, mode compact, icônes de profil et thèmes personnalisés.

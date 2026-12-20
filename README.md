@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.6.0-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.6.1-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,10 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.6.1-alpha — duplication des sessions SSH
+
+Clic droit sur un onglet SSH (ou Maj+F10) → Dupliquer la connexion SSH : un nouveau terminal indépendant est ouvert avec le même profil et le même mode d’authentification, à côté de l’original. Si tmux est actif, utilisez « Ouvrir la même session tmux » pour partager explicitement le shell distant ; la duplication normale ouvre un shell SSH distinct. Le menu permet aussi de reconnecter et de fermer les onglets.
 
 ## Nouveautés 0.6.0-alpha — espace de travail et SSH
 

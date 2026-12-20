@@ -128,3 +128,8 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Créer une clé OpenSSH de recette protégée, associer la phrase secrète ; tester la bonne et une mauvaise phrase, vérifier que ni clé claire ni phrase ne sont écrites sur disque.
 - Tester Ctrl+K, dossiers Production/Linux/Mail, mode compact, changement d’icône, glisser-déposer, Alt+flèches, déplacement des séparateurs, thème personnalisé et persistance après redémarrage.
 - RDP intégré expérimental : tester X11/XWayland, taille et clavier, redimensionnement, changement d’onglet, dialogues modaux, deux sessions, bascule par reconnexion et fenêtre séparée. Sous Wayland natif, vérifier le message de repli.
+
+## 0.6.1 — menu contextuel des onglets
+- Clic droit sur un onglet SSH, y compris inactif : dupliquer ; vérifier l’ouverture d’un nouveau terminal à côté de l’original, des identifiants de session distincts et la conservation de la connexion d’origine.
+- Profil tmux : duplication standard indépendante ; « Ouvrir la même session tmux » conserve le profil tmux.
+- Maj+F10, flèches, Échap, clic extérieur ; vérifier aussi les actions reconnecter/fermer et les menus en écran partagé.
