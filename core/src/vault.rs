@@ -197,21 +197,38 @@ impl Vault {
             _=>Err("Ce secret n’est pas un compte SSH".into())
         }
     }
-    /// Encrypt both the configuration and the existing encrypted vault as one snapshot.
-    pub fn snapshot(&mut self,config:&crate::Config)->Result<Vec<u8>> {
+    /// Local stamp over the complete persisted configuration and encrypted vault.
+    fn stamp(config:&crate::Config,revision:&[u8])->Result<String>{
+        use sha2::{Digest,Sha256};
+        let config=serde_json::to_vec(config).map_err(err)?;
+        let mut h=Sha256::new();h.update(b"OrigamiShell snapshot revision v1");
+        h.update((config.len() as u64).to_le_bytes());h.update(config);h.update(revision);
+        Ok(format!("{:x}",h.finalize()))
+    }
+    pub fn backup_stamp(&self,config:&crate::Config)->Result<String>{Self::stamp(config,&read_checked(&self.path)?)}
+    /// Encrypt configuration and the existing encrypted vault as one snapshot.
+    pub fn snapshot(&mut self,config:&crate::Config)->Result<Vec<u8>>{self.snapshot_stamped(config,true).map(|(data,_)|data)}
+    pub fn snapshot_stamped(&mut self,config:&crate::Config,touch:bool)->Result<(Vec<u8>,String)>{
         config.validate()?;
         let path=self.path.clone();
-        let data=self.access()?;
+        self.expire();
+        let data=self.unlocked.as_mut().ok_or("Coffre verrouillé")?;
+        if touch{data.at=Instant::now();}
         if read_checked(&path)?!=data.revision{return Err("Coffre modifié par un autre processus".into())}
+        let stamp=Self::stamp(config,&data.revision)?;
         let nonce=random::<24>()?;
         let plain=Zeroizing::new(serde_json::to_vec(&(config,STANDARD.encode(&data.revision))).map_err(err)?);
         let encrypted=cipher(&data.key).encrypt(XNonce::from_slice(&nonce),Payload{msg:&plain,aad:BACKUP_AAD}).map_err(|_|"Chiffrement de la sauvegarde impossible")?;
         let bytes=serde_json::to_vec(&Envelope{version:1,salt:STANDARD.encode(data.salt),nonce:STANDARD.encode(nonce),ciphertext:STANDARD.encode(encrypted)}).map_err(err)?;
         if bytes.len() as u64>MAX_BACKUP{return Err("Sauvegarde trop volumineuse".into())}
-        Ok(bytes)
+        Ok((bytes,stamp))
     }
-    pub fn nextcloud_password(&mut self,url:&str,username:&str)->Result<Zeroizing<String>> {
-        let r=self.access()?.records.iter().find(|r|r.id=="origami-nextcloud-v1"&&r.kind=="nextcloud").ok_or("Mot de passe d’application Nextcloud non enregistré")?;
+    pub fn nextcloud_password(&mut self,url:&str,username:&str)->Result<Zeroizing<String>> {self.nextcloud_password_with_touch(url,username,true)}
+    pub fn nextcloud_password_with_touch(&mut self,url:&str,username:&str,touch:bool)->Result<Zeroizing<String>> {
+        self.expire();
+        let data=self.unlocked.as_mut().ok_or("Coffre verrouillé")?;
+        if touch{data.at=Instant::now();}
+        let r=data.records.iter().find(|r|r.id=="origami-nextcloud-v1"&&r.kind=="nextcloud").ok_or("Mot de passe d’application Nextcloud non enregistré")?;
         let data:crate::cloud::SavedCredential=serde_json::from_str(&r.value).map_err(|_|"Identifiant Nextcloud invalide")?;
         if data.url!=url || data.username!=username{return Err("L’adresse ou le compte Nextcloud a changé ; saisissez son mot de passe d’application".into())}
         Ok(Zeroizing::new(data.password.clone()))
@@ -327,7 +344,12 @@ mod tests{
         assert!(v.nextcloud_password("https://other.example/remote.php/dav/files/demo",&cred.username).is_err());
         assert!(v.list().unwrap().is_empty());
         let mut config=crate::Config::default();config.cloud_url=cred.url.clone();config.cloud_username=cred.username.clone();
-        let backup=v.snapshot(&config).unwrap();
+        let previous_activity=Instant::now()-Duration::from_secs(60);
+        v.unlocked.as_mut().unwrap().at=previous_activity;
+        assert_eq!(v.nextcloud_password_with_touch(&cred.url,&cred.username,false).unwrap().as_str(),"app-test-secret");
+        let (backup,stamp)=v.snapshot_stamped(&config,false).unwrap();
+        assert_eq!(v.unlocked.as_ref().unwrap().at,previous_activity);
+        assert_eq!(v.backup_stamp(&config).unwrap(),stamp);
         assert!(!String::from_utf8_lossy(&backup).contains("cloud.example"));
         assert!(!String::from_utf8_lossy(&backup).contains("app-test-secret"));
         let (restored,envelope)=Vault::decode_snapshot(&backup,"test maître sauvegarde".into()).unwrap();

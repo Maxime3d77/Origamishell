@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.9-alpha
+
+- Sauvegarde automatique après modification, délai de regroupement, réessais et état local persistant.
+- Rétention configurable après une sauvegarde réussie et liste des versions pour restauration, pour les dossiers locaux/synchronisés et Nextcloud.
+- Le verrouillage et le délai d'inactivité du coffre restent prioritaires.
+
 ## 0.4.8-alpha
 
 - Acceptation des liens Fichiers Nextcloud par ID de dossier dans le parcours SSO.

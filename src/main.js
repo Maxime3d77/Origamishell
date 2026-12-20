@@ -48,7 +48,7 @@ let config=defaultConfig(), configReady=false, configSaving=Promise.resolve(), a
 const tabs=new Map();
 const app=$('#app');
 app.innerHTML=`
-<header class="topbar"><div class="brand"><img alt="" src="${logo}"><div><strong>Origami<span>Shell</span></strong><small>SSH · SFTP · TERMINAL</small></div></div><div class="top-separator"></div><div id="top-actions" class="top-actions"></div><div class="top-right"><span id="save-state" class="save-state">Initialisation…</span><button id="update-indicator" class="update-indicator" hidden></button><span class="version">v0.4.8 alpha</span><div id="settings-button"></div></div></header>
+<header class="topbar"><div class="brand"><img alt="" src="${logo}"><div><strong>Origami<span>Shell</span></strong><small>SSH · SFTP · TERMINAL</small></div></div><div class="top-separator"></div><div id="top-actions" class="top-actions"></div><div class="top-right"><span id="save-state" class="save-state">Initialisation…</span><button id="update-indicator" class="update-indicator" hidden></button><span class="version">v0.4.9 alpha</span><div id="settings-button"></div></div></header>
 <div class="layout"><aside class="rail" id="rail"></aside><aside class="sidebar"><div class="sidebar-heading"><h2 id="sidebar-title">Connexions</h2><div id="new-side"></div></div><div class="searchbox">${icon('search')}<input id="host-search" placeholder="Rechercher un serveur…" autocomplete="off"></div><div id="server-list" class="server-list"></div><div class="sidebar-footer"><div class="privacy">${icon('shield')}<div><strong>Mode local</strong><small>Aucune télémétrie</small></div></div></div></aside>
 <main class="main"><div class="tabsbar"><div id="tabs" class="tabs"></div><div id="tab-actions" class="tab-actions"></div></div><div id="content" class="content"><section id="welcome" class="welcome"><div class="welcome-inner"><div class="kicker"><span class="statusdot"></span> ESPACE DE TRAVAIL</div><h1>Votre infrastructure,<br><em>à portée de terminal.</em></h1><p>Connectez vos serveurs, organisez vos sessions et retrouvez vos outils dans un seul espace.</p><div id="welcome-actions" class="cards"></div><div class="welcome-tip">${icon('shield')} OpenSSH natif · Empreintes SSH · Coffre-fort local</div></div></section><div id="panels" class="panels" hidden></div></div><footer class="statusbar"><div><span class="statusdot" id="status-dot"></span><span id="status-text">Prêt</span></div><div><span id="session-count">0 session</span><span>UTF-8</span><span>Linux</span></div></footer></main></div>
 <dialog id="host-dialog"><form id="host-form"><div class="dialog-head"><div><h2 id="form-title">Nouvelle connexion</h2><p>Associez un compte du coffre-fort ou utilisez OpenSSH manuellement.</p></div><button type="button" class="icon-btn dialog-close" aria-label="Fermer">${icon('x')}</button></div><input id="host-id" type="hidden"><div class="fields"><label>Nom<input id="name" required maxlength="200" placeholder="Serveur de production"></label><label>Adresse / DNS<input id="address" required maxlength="253" placeholder="serveur.example.org"></label><label>Authentification<select id="vault-account"><option value="">Manuelle / clé locale</option></select><small id="vault-account-hint">Sélectionnez un compte enregistré dans votre coffre-fort.</small></label><button type="button" class="secondary-btn" id="host-unlock-vault" hidden>Déverrouiller le coffre-fort</button><div class="form-grid"><label>Utilisateur<input id="username" required value="root"></label><label>Port<input id="port" type="number" min="1" max="65535" required value="22"></label></div><div class="form-grid"><label>Groupe<input id="group" placeholder="Production"></label><label>Environnement<select id="environment"><option value="">Aucun</option><option value="production">Production</option><option value="staging">Préproduction</option><option value="development">Développement</option></select></label></div><label>Thème du terminal<select id="terminal-theme"></select><small>Ce choix ne modifie que le terminal de cette connexion.</small></label><label id="local-identity-label">Chemin de clé SSH (optionnel)<input id="identity" placeholder="/home/user/.ssh/id_ed25519"><small>Le fichier reste sur votre machine. Laissez vide pour utiliser OpenSSH et ssh-agent.</small></label><p class="form-error" id="form-error" role="alert"></p></div><div class="dialog-actions"><button type="button" id="delete-host" class="danger-btn">Supprimer</button><button type="button" class="secondary-btn dialog-close">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form></dialog>
@@ -74,8 +74,15 @@ app.innerHTML=`
     </details>
     <button type="button" class="secondary-btn" id="cloud-forget">Oublier l’autorisation locale</button>
   </section>
+  <section class="info-panel cloud-automation"><strong>Sauvegarde automatique et historique</strong>
+    <label class="setting-check"><input id="cloud-auto" type="checkbox"> Sauvegarder automatiquement après modification</label>
+    <small>Connexions, workspaces, préférences et coffre. Les modifications rapprochées sont regroupées ; le coffre doit être déverrouillé. En cas d'échec, la sauvegarde est retentée.</small>
+    <label>Nombre maximum de versions à conserver<input id="cloud-keep" type="number" min="0" max="500" step="1" value="0"><small>0 = illimité. Les plus anciennes archives OrigamiShell de ce dossier sont supprimées uniquement après une nouvelle sauvegarde réussie et vérifiée.</small></label>
+    <div id="cloud-auto-status" class="remote-message" role="status"></div><small id="cloud-last-backup"></small>
+  </section>
   <div class="cloud-actions"><button type="button" class="primary-btn" id="cloud-backup">Créer une sauvegarde chiffrée</button></div>
   <section class="info-panel"><strong>Récupérer une sauvegarde</strong>
+    <div class="cloud-actions"><button id="cloud-list-versions" class="secondary-btn" type="button">Lister les sauvegardes</button></div><label id="cloud-versions-label" hidden>Versions disponibles<select id="cloud-versions"></select></label>
     <label>Fichier .osb<div class="cloud-path"><input id="cloud-restore-name" placeholder="origamishell-… .osb"><button id="cloud-restore-pick" class="secondary-btn" type="button" hidden>Parcourir…</button></div></label>
     <label>Mot de passe maître de la sauvegarde<input id="cloud-restore-master" type="password" autocomplete="off" maxlength="1024"></label><div class="cloud-actions"><button class="secondary-btn" type="button" id="cloud-restore">Vérifier la sauvegarde</button><button class="danger-btn" type="button" id="cloud-apply-restore" hidden>Restaurer maintenant</button></div><small>La restauration nécessite la fermeture des sessions et des éditeurs. Une copie des données actuelles est conservée.</small></section>
   <p id="cloud-result" class="remote-message cloud-result" role="status"></p>
@@ -157,7 +164,7 @@ function setSettingsSection(section){
   for(const button of document.querySelectorAll('#settings-nav button'))button.setAttribute('aria-pressed',String(button.dataset.settings===section));
 }
 for(const button of document.querySelectorAll('#settings-nav button'))button.onclick=()=>setSettingsSection(button.dataset.settings);
-function openSettings(section='general'){renderThemeGallery();$('#font').value=config.font_size;$('#font-value').textContent=config.font_size+' px';$('#smart-colors').checked=config.smart_colors;$('#auto-reconnect').checked=config.auto_reconnect;$('#vault-idle').value=String(config.vault_idle_minutes??30);loadCloudSettings();loadRemember();setSettingsSection(section);$('#settings-dialog').showModal();updateUI.loadAutostart();}
+function openSettings(section='general'){renderThemeGallery();$('#font').value=config.font_size;$('#font-value').textContent=config.font_size+' px';$('#smart-colors').checked=config.smart_colors;$('#auto-reconnect').checked=config.auto_reconnect;$('#vault-idle').value=String(config.vault_idle_minutes??30);loadCloudSettings();loadRemember();setSettingsSection(section);$('#settings-dialog').showModal();refreshBackupStatus();updateUI.loadAutostart();}
 $('#settings-dialog').addEventListener('close',()=>{$('#cloud-password').value='';$('#cloud-restore-master').value='';if(cloudLoginRunning)cancelCloudLogin();});
 function applyTheme(){
   config.theme=resolveTheme(config.theme);const t=THEMES[config.theme],info=THEME_INFO[config.theme],root=document.documentElement;
@@ -243,11 +250,13 @@ function cloudInput(){
 function cloudStatus(text,error=false){const e=$('#cloud-result');e.textContent=text;e.classList.toggle('form-error',error);}
 function loadCloudSettings(){
   $('#cloud-mode').value=config.cloud_mode||'nextcloud';$('#cloud-folder').value=config.cloud_folder||'';$('#cloud-url').value=config.cloud_url||'';$('#cloud-user').value=config.cloud_username||'';
+  $('#cloud-auto').checked=!!config.cloud_auto_backup;$('#cloud-keep').value=String(config.cloud_keep_versions??0);
   $('#cloud-server').value=config.cloud_login_url||(config.cloud_url||'').split('/remote.php/dav/')[0];
   const connected=$('#cloud-connected');connected.hidden=!(config.cloud_url||'').includes('/remote.php/dav/files/');connected.textContent=connected.hidden?'':'Destination configurée : '+config.cloud_url+' · '+config.cloud_username;renderCloudMode();
 }
 function renderCloudMode(){
   const folder=$('#cloud-mode').value==='folder';$('#cloud-folder-fields').hidden=!folder;$('#cloud-nextcloud-fields').hidden=folder;$('#cloud-restore-pick').hidden=!folder;
+  $('#cloud-versions-label').hidden=true;$('#cloud-versions').replaceChildren();
   $('#cloud-restore-name').placeholder=folder?'/chemin/sauvegarde.osb':'origamishell-… .osb';
 }
 $('#cloud-mode').onchange=()=>{config.cloud_mode=$('#cloud-mode').value;$('#cloud-restore-name').value='';$('#cloud-apply-restore').hidden=true;renderCloudMode();save();};
@@ -257,10 +266,59 @@ $('#cloud-restore-pick').onclick=async()=>{try{const path=await pickFile({direct
 async function persistCloud(){save();await configSaving;if($('#save-state').textContent==='Erreur de sauvegarde')throw Error('Impossible d’enregistrer les préférences cloud.');}
 async function cloudOperation(fn){
   if(cloudBusy)return;if(!isDesktop){cloudStatus('La sauvegarde nécessite OrigamiShell desktop.',true);return;}
-  cloudBusy=true;const ids=['cloud-backup','cloud-restore','cloud-forget','cloud-apply-restore','cloud-sso','cloud-mode','cloud-folder-pick','cloud-restore-pick'];for(const id of ids)$('#'+id).disabled=true;
+  cloudBusy=true;const ids=['cloud-backup','cloud-restore','cloud-forget','cloud-apply-restore','cloud-sso','cloud-mode','cloud-folder-pick','cloud-restore-pick','cloud-list-versions','cloud-auto','cloud-keep'];for(const id of ids)$('#'+id).disabled=true;
   try{await fn();}catch(e){cloudStatus(String(e),true);notify(String(e),true);}
-  finally{cloudBusy=false;for(const id of ids)$('#'+id).disabled=false;$('#cloud-password').value='';$('#cloud-restore-master').value='';}
+  finally{cloudBusy=false;for(const id of ids)$('#'+id).disabled=false;$('#cloud-password').value='';$('#cloud-restore-master').value='';refreshBackupStatus();}
 }
+$('#cloud-auto').onchange=()=>{
+  config.cloud_auto_backup=$('#cloud-auto').checked;save();
+  if(config.cloud_auto_backup)cloudStatus('Sauvegarde automatique activée. Configurez la destination et déverrouillez le coffre.');
+  refreshBackupStatus();
+};
+$('#cloud-keep').onchange=()=>{
+  const number=Number($('#cloud-keep').value),old=config.cloud_keep_versions??0;
+  if(!Number.isInteger(number)||number<0||number>500){$('#cloud-keep').value=String(old);cloudStatus('Indiquez un nombre entier de 0 à 500.',true);return;}
+  if(number>0&&number!==old&&!confirm('Conserver au maximum '+number+' version(s) dans le dossier sélectionné ? Les anciennes archives OrigamiShell seront supprimées après une prochaine sauvegarde réussie.')){$('#cloud-keep').value=String(old);return;}
+  config.cloud_keep_versions=number;save();cloudStatus(number===0?'Conservation illimitée.':'Conservation des '+number+' versions les plus récentes activée.');
+};
+async function refreshBackupStatus(){
+  if(!isDesktop||!$('#settings-dialog').open)return;
+  try{
+    const status=await invoke('cloud_backup_status');
+    $('#cloud-auto-status').textContent=status.message||'';
+    $('#cloud-auto-status').classList.toggle('form-error',status.state==='error');
+    $('#cloud-last-backup').textContent=status.last_time?'Dernière sauvegarde : '+new Date(status.last_time*1000).toLocaleString('fr-FR')+' · '+status.last_filename+(status.warning?' · Attention : '+status.warning:status.removed?' · '+status.removed+' ancienne(s) version(s) supprimée(s)':''):'Aucune sauvegarde enregistrée sur ce poste.';
+  }catch(e){$('#cloud-auto-status').textContent=String(e);}
+}
+setInterval(refreshBackupStatus,3000);
+function rotationMessage(r){
+  return r.retention_warning?'\nSauvegarde créée, rotation à vérifier : '+r.retention_warning:r.removed?'\n'+r.removed+' ancienne(s) version(s) supprimée(s).':'';
+}
+function selectCloudVersion(){
+  const name=$('#cloud-versions').value;if(!name)return;
+  $('#cloud-restore-name').value=$('#cloud-mode').value==='folder'?$('#cloud-folder').value.trim().replace(/\/+$/,'')+'/'+name:name;
+  $('#cloud-apply-restore').hidden=true;
+}
+$('#cloud-versions').onchange=selectCloudVersion;
+$('#cloud-list-versions').onclick=()=>cloudOperation(async()=>{
+  let password=$('#cloud-password').value;$('#cloud-password').value='';
+  if($('#cloud-mode').value==='folder'){
+    config.cloud_folder=$('#cloud-folder').value.trim();config.cloud_mode='folder';await persistCloud();
+  }else{
+    const target=cloudInput();
+    if(config.cloud_url!==target.url||config.cloud_username!==target.username)config.cloud_login_url="";
+    config.cloud_url=target.url;config.cloud_username=target.username;config.cloud_mode='nextcloud';await persistCloud();
+    if(!password&&!await vaultUI.ensureUnlocked())throw Error('Déverrouillage annulé.');
+  }
+  try{
+    const versions=await invoke('cloud_list_versions',{password});
+    const select=$('#cloud-versions');select.replaceChildren(new Option('Choisissez une version…',''));
+    for(const version of versions)select.add(new Option(new Date(version.timestamp*1000).toLocaleString('fr-FR')+' — '+version.filename,version.filename));
+    $('#cloud-versions-label').hidden=false;
+    cloudStatus(versions.length?versions.length+' sauvegarde(s) trouvée(s).':'Aucune sauvegarde trouvée dans la destination.');
+    if(versions.length){select.value=versions[0].filename;selectCloudVersion();}
+  }finally{password='';}
+});
 async function cancelCloudLogin(){
   cloudLoginGeneration++;cloudLoginRunning=false;$('#cloud-sso-cancel').hidden=true;cloudStatus('Autorisation annulée.');
   try{await invoke('cloud_login_cancel');}catch(e){cloudStatus(String(e),true);}
@@ -289,14 +347,14 @@ $('#cloud-backup').onclick=()=>cloudOperation(async()=>{
     const folder=$('#cloud-folder').value.trim();if(!folder.startsWith('/'))throw Error('Choisissez un dossier absolu existant.');
     config.cloud_folder=folder;await persistCloud();cloudStatus('Écriture de la sauvegarde chiffrée…');
     const r=await invoke('cloud_backup_folder',{folder});$('#cloud-restore-name').value=folder.replace(/\/+$/,'')+'/'+r.filename;
-    cloudStatus('Sauvegarde chiffrée enregistrée :\n'+r.filename+'\nVotre client cloud la synchronisera.');notify('Sauvegarde terminée.');return;
+    cloudStatus('Sauvegarde chiffrée enregistrée :\n'+r.filename+'\nVotre client cloud la synchronisera.'+rotationMessage(r));notify('Sauvegarde terminée.');return;
   }
   const target=cloudInput(),remember=$('#cloud-remember').checked;
   if(config.cloud_url!==target.url||config.cloud_username!==target.username)config.cloud_login_url="";
   config.cloud_url=target.url;config.cloud_username=target.username;await persistCloud();
   cloudStatus('Chiffrement et envoi en cours…');
   let password=$('#cloud-password').value;$('#cloud-password').value='';
-  try{const r=await invoke('cloud_backup',{...target,password,remember});$('#cloud-restore-name').value=r.filename;cloudStatus('Sauvegarde chiffrée enregistrée sur Nextcloud :\n'+r.filename);notify('Sauvegarde Nextcloud terminée.');}finally{password='';}
+  try{const r=await invoke('cloud_backup',{...target,password,remember});$('#cloud-restore-name').value=r.filename;cloudStatus('Sauvegarde chiffrée enregistrée sur Nextcloud :\n'+r.filename+rotationMessage(r));notify('Sauvegarde Nextcloud terminée.');}finally{password='';}
 });
 $('#cloud-forget').onclick=()=>cloudOperation(async()=>{
   if(!await vaultUI.ensureUnlocked())throw Error('Déverrouillage annulé.');

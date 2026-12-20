@@ -122,3 +122,5 @@
 .cloud-manual summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
 .cloud-manual[open] summary{margin-bottom:12px}.cloud-manual label{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}.cloud-manual .setting-check{flex-direction:row;align-items:center;margin-bottom:0}
 #cloud-connected{overflow-wrap:anywhere}
+
+.cloud-automation{display:flex;flex-direction:column;gap:8px}.cloud-automation .setting-check{margin:2px 0}.cloud-automation input[type=number]{max-width:130px}#cloud-auto-status,#cloud-last-backup{overflow-wrap:anywhere}

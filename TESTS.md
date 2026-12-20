@@ -83,3 +83,10 @@ Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 
 - Tests ciblés Rust : liens de dossiers Nextcloud par ID, correspondance d'un dossier WebDAV et rejet d'un fichier, identifiant incorrect, résultat hors espace personnel ou chemin dangereux. Tests précédents de sauvegarde et origine Login Flow conservés.
 - Tests JavaScript et Vite réussis. L'autorisation SSO et la résolution du dossier sur un vrai serveur Nextcloud restent à valider.
+
+
+## 0.4.9
+
+- Tests ciblés Rust : regroupement automatique, coffre verrouillé, détection des modifications du coffre et de la configuration, état de sauvegarde persistant, limite de versions, exclusion des fichiers non conformes, répertoires et liens symboliques, lecture sûre des listes WebDAV.
+- Test de non-prolongation du délai d'inactivité par une sauvegarde automatique. Tests JavaScript et build Vite.
+- À valider en recette : autorisation SSO réelle, liste et rotation conditionnelle WebDAV sur un dossier de test Nextcloud, synchronisation par un client cloud tiers et paquet graphique final.

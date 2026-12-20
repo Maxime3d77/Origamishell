@@ -8,7 +8,7 @@ use crate::vault::MAX_BACKUP;
 #[derive(Serialize,Deserialize,Zeroize,ZeroizeOnDrop)]
 pub struct SavedCredential {pub url:String,pub username:String,pub password:String}
 #[derive(Serialize)]
-pub struct BackupResult {pub filename:String,pub bytes:u64}
+pub struct BackupResult {pub filename:String,pub bytes:u64,pub removed:usize,pub retention_warning:Option<String>}
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct RestoreResult {pub folder:String,pub config_dir:String}
@@ -86,7 +86,7 @@ pub fn upload(credential:&SavedCredential,bytes:&[u8])->Result<BackupResult>{
     let mut temp=tempfile::NamedTempFile::new().map_err(err)?;
     temp.write_all(bytes).map_err(err)?;temp.as_file().sync_all().map_err(err)?;
     request(credential,&filename,Some(temp.path()),None)?;
-    Ok(BackupResult{filename,bytes:bytes.len() as u64})
+    Ok(BackupResult{filename,bytes:bytes.len() as u64,removed:0,retention_warning:None})
 }
 /// A provider-independent synced folder, never the active vault/config files.
 pub fn write_folder(folder:&Path,bytes:&[u8])->Result<BackupResult>{
@@ -96,7 +96,7 @@ pub fn write_folder(folder:&Path,bytes:&[u8])->Result<BackupResult>{
     let mut tmp=tempfile::NamedTempFile::new_in(folder).map_err(err)?;
     tmp.write_all(bytes).map_err(err)?;tmp.as_file().sync_all().map_err(err)?;
     tmp.persist_noclobber(folder.join(&filename)).map_err(err)?;
-    Ok(BackupResult{filename,bytes:bytes.len() as u64})
+    Ok(BackupResult{filename,bytes:bytes.len() as u64,removed:0,retention_warning:None})
 }
 pub fn read_folder_file(path:&Path)->Result<Vec<u8>>{
     if !path.is_absolute()||path.extension().and_then(|x|x.to_str())!=Some("osb"){return Err("Choisissez une sauvegarde .osb".into())}
@@ -164,11 +164,15 @@ fn encode_segment(value:&str)->String{
     out
 }
 fn curl_small(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredential>,ocs:bool,xml:Option<&str>)->Result<(u16,Zeroizing<Vec<u8>>)>{
+    curl_bounded(url,method,input,auth,ocs,xml,&[],65536)
+}
+fn curl_bounded(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredential>,ocs:bool,xml:Option<&str>,headers:&[&str],max_size:usize)->Result<(u16,Zeroizing<Vec<u8>>)>{
     if ocs{origin(url.strip_suffix("?format=json").ok_or("Requête OCS invalide")?)?;}else{origin(url)?;}
     let mut curl=Command::new("/usr/bin/curl");
-    curl.args(["-q","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","25","--max-filesize","65536","--user-agent","OrigamiShell","--write-out","%{http_code}","--request",method,"--url",url]);
+    curl.args(["-q","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","25","--max-filesize",&max_size.to_string(),"--user-agent","OrigamiShell","--write-out","%{http_code}","--request",method,"--url",url]);
     if ocs{curl.args(["--header","OCS-APIRequest: true","--header","Accept: application/json"]);}
     if let Some(body)=xml{curl.args(["--header","Content-Type: application/xml; charset=utf-8","--data-binary",body]);}
+    for header in headers{curl.args(["--header",header]);}
     let auth_data=auth.map(auth_config).transpose()?;
     if auth.is_some(){curl.args(["--config","-","--basic"]);}
     if input.is_some(){curl.args(["--data-urlencode","token@-"]);}
@@ -180,7 +184,7 @@ fn curl_small(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCredent
     }
     let output=child.wait_with_output().map_err(err)?;
     let mut bytes=Zeroizing::new(output.stdout);
-    if !output.status.success()||bytes.len()<3||bytes.len()>65539{return Err("Connexion Nextcloud impossible (réseau, TLS ou réponse invalide).".into())}
+    if !output.status.success()||bytes.len()<3||bytes.len()>max_size+3{return Err("Connexion Nextcloud impossible (réseau, TLS ou réponse invalide).".into())}
     let end=bytes.len()-3;
     let status=std::str::from_utf8(&bytes[end..]).ok().and_then(|x|x.parse::<u16>().ok()).ok_or("Réponse HTTP invalide")?;
     bytes.truncate(end);
@@ -255,6 +259,118 @@ fn resolve_search_folder(server:&str,dav_root:&str,id:u64,xml:&[u8])->Result<Str
     Ok(found.remove(0))
 }
 
+/// Retention only ever considers our exact generated snapshot name format.
+fn archive_stamp(name:&str)->Option<u64>{
+    let value=name.strip_prefix("origamishell-")?.strip_suffix(".osb")?;
+    let (time,nonce)=value.split_once('-')?;
+    if time.is_empty()||time.len()>20||!time.bytes().all(|b|b.is_ascii_digit())||nonce.len()!=16||
+        !nonce.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return None}
+    time.parse().ok()
+}
+#[derive(Clone,Debug,Serialize)]
+pub struct ArchiveVersion{
+    pub filename:String,pub timestamp:u64,
+    #[serde(skip)] etag:Option<String>,
+}
+fn sorted_versions(mut versions:Vec<ArchiveVersion>)->Vec<ArchiveVersion>{
+    versions.sort_by(|a,b|b.timestamp.cmp(&a.timestamp).then_with(||b.filename.cmp(&a.filename)));
+    versions.dedup_by(|a,b|a.filename==b.filename);versions
+}
+pub fn list_folder_versions(folder:&Path)->Result<Vec<ArchiveVersion>>{
+    if !folder.is_absolute()||!folder.is_dir(){return Err("Choisissez un dossier de sauvegarde existant".into())}
+    let mut result=Vec::new();
+    for entry in std::fs::read_dir(folder).map_err(err)?{
+        let entry=entry.map_err(err)?;
+        let name=entry.file_name();
+        let Some(filename)=name.to_str() else{continue};
+        let Some(timestamp)=archive_stamp(filename) else{continue};
+        if entry.file_type().map_err(err)?.is_file(){result.push(ArchiveVersion{filename:filename.into(),timestamp,etag:None});}
+    }
+    Ok(sorted_versions(result))
+}
+fn valid_etag(value:&str)->bool{
+    value.len()>=2&&value.len()<=256&&value.starts_with('"')&&value.ends_with('"')&&
+        value[1..value.len()-1].bytes().all(|b|b.is_ascii_graphic()&&b!=b'"')
+}
+fn parse_dav_versions(base:&str,xml:&[u8])->Result<Vec<ArchiveVersion>>{
+    let doc=roxmltree::Document::parse(std::str::from_utf8(xml).map_err(|_|"Réponse WebDAV illisible")?).map_err(|_|"Liste WebDAV XML invalide")?;
+    let dav="DAV:";
+    let root=doc.root_element();
+    if !root.has_tag_name((dav,"multistatus")){return Err("Liste WebDAV inattendue".into())}
+    let base=normalize_url(base)?;
+    let expected_origin=origin(&base)?;
+    let mut result=Vec::new();
+    for response in root.children().filter(|n|n.has_tag_name((dav,"response"))){
+        let Some(href)=response.children().find(|n|n.has_tag_name((dav,"href"))).and_then(|n|n.text()) else{continue};
+        let href=href.trim();
+        let uri=if href.starts_with('/')&&!href.starts_with("//"){format!("{expected_origin}{href}")}else{href.to_owned()};
+        let Some(filename)=uri.strip_prefix(&base).and_then(|s|s.strip_prefix('/')) else{continue};
+        // Exact immediate child only: no subdirectories, encoded aliases, or arbitrary path.
+        let Some(timestamp)=archive_stamp(filename) else{continue};
+        let mut file=false;let mut etag=None;
+        for stat in response.children().filter(|n|n.has_tag_name((dav,"propstat"))){
+            let ok=stat.children().find(|n|n.has_tag_name((dav,"status"))).and_then(|n|n.text()).and_then(|s|s.split_ascii_whitespace().nth(1))==Some("200");
+            if !ok{continue}
+            let Some(prop)=stat.children().find(|n|n.has_tag_name((dav,"prop"))) else{continue};
+            if let Some(typ)=prop.children().find(|n|n.has_tag_name((dav,"resourcetype"))){
+                // Only an empty resource type is accepted; collections may be deleted recursively.
+                file=!typ.children().any(|n|n.is_element());
+            }
+            if let Some(tag)=prop.children().find(|n|n.has_tag_name((dav,"getetag"))).and_then(|n|n.text()).filter(|s|valid_etag(s)){etag=Some(tag.to_owned());}
+        }
+        if file{result.push(ArchiveVersion{filename:filename.into(),timestamp,etag});}
+    }
+    Ok(sorted_versions(result))
+}
+pub fn list_webdav_versions(credential:&SavedCredential)->Result<Vec<ArchiveVersion>>{
+    let base=normalize_url(&credential.url)?;
+    let query=r#"<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>"#;
+    let (status,response)=curl_bounded(&format!("{base}/"),"PROPFIND",None,Some(credential),false,Some(query),&["Depth: 1"],4*1024*1024)?;
+    if status!=207{return Err(format!("Impossible de lister les versions (HTTP {status})"))}
+    parse_dav_versions(&base,&response)
+}
+/// Protect the just-written file even if clocks disagree between clients.
+fn expiration_candidates(versions:Vec<ArchiveVersion>,keep:u16,new:&str)->Result<Vec<ArchiveVersion>>{
+    if keep==0||versions.len()<=usize::from(keep){return Ok(vec![])}
+    if !versions.iter().any(|v|v.filename==new){return Err("La nouvelle sauvegarde n’apparaît pas encore dans la liste. Rotation différée.".into())}
+    let mut remaining=usize::from(keep)-1;
+    let mut expired=Vec::new();
+    for version in sorted_versions(versions){
+        if version.filename==new{continue}
+        if remaining>0{remaining-=1;}else{expired.push(version);}
+    }
+    // Oldest first.
+    expired.reverse();Ok(expired)
+}
+pub fn prune_folder(folder:&Path,keep:u16,new:&str)->Result<usize>{
+    if keep==0{return Ok(0)}
+    let expired=expiration_candidates(list_folder_versions(folder)?,keep,new)?;
+    let mut removed=0;
+    for version in expired{
+        let path=folder.join(&version.filename);
+        let meta=std::fs::symlink_metadata(&path).map_err(err)?;
+        if !meta.file_type().is_file(){return Err("Une archive a changé de type ; rotation interrompue.".into())}
+        std::fs::remove_file(path).map_err(err)?;removed+=1;
+    }
+    Ok(removed)
+}
+pub fn prune_webdav(credential:&SavedCredential,keep:u16,new:&str)->Result<usize>{
+    if keep==0{return Ok(0)}
+    let base=normalize_url(&credential.url)?;
+    let expired=expiration_candidates(list_webdav_versions(credential)?,keep,new)?;
+    // Refuse the entire rotation if any candidate lacks a strong ETag.
+    if expired.iter().any(|v|v.etag.is_none()){return Err("Certaines archives ne peuvent pas être vérifiées ; aucune suppression effectuée.".into())}
+    let mut removed=0;
+    for version in expired{
+        let tag=version.etag.as_ref().ok_or("Archive sans ETag")?;
+        let header=format!("If-Match: {tag}");
+        let url=format!("{base}/{}",version.filename);
+        let (status,_)=curl_bounded(&url,"DELETE",None,Some(credential),false,None,&[&header],65536)?;
+        if !matches!(status,200|204|404){return Err(format!("Rotation interrompue (HTTP {status}) après {removed} suppression(s)."))}
+        if status!=404{removed+=1;}
+    }
+    Ok(removed)
+}
 pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
     if flow.started.elapsed()>=Duration::from_secs(20*60){return Err("Autorisation Nextcloud expirée ; recommencez.".into())}
     let (status,body)=curl_small(&flow.endpoint,"POST",Some(flow.token.as_bytes()),None,false,None)?;
@@ -289,6 +405,42 @@ pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn local_rotation_preserves_new_and_unrelated_entries(){
+        use std::{fs,os::unix::fs::symlink};
+        let folder=tempfile::tempdir().unwrap();
+        let names=["origamishell-100-1111111111111111.osb","origamishell-200-2222222222222222.osb","origamishell-300-3333333333333333.osb","origamishell-400-4444444444444444.osb"];
+        for n in names{fs::write(folder.path().join(n),b"test").unwrap();}
+        fs::write(folder.path().join("notes.osb"),b"keep").unwrap();
+        fs::write(folder.path().join("origamishell-800-custom.osb"),b"keep").unwrap();
+        fs::create_dir(folder.path().join("origamishell-500-5555555555555555.osb")).unwrap();
+        symlink(folder.path().join("notes.osb"),folder.path().join("origamishell-600-6666666666666666.osb")).unwrap();
+        assert_eq!(prune_folder(folder.path(),0,names[0]).unwrap(),0);
+        // The newest upload can have an older wall-clock timestamp.
+        assert_eq!(prune_folder(folder.path(),2,names[0]).unwrap(),2);
+        let remaining=list_folder_versions(folder.path()).unwrap();
+        assert_eq!(remaining.iter().map(|x|x.filename.as_str()).collect::<Vec<_>>(),vec![names[3],names[0]]);
+        assert!(folder.path().join("notes.osb").exists());
+        assert!(folder.path().join("origamishell-800-custom.osb").exists());
+        assert!(folder.path().join("origamishell-500-5555555555555555.osb").is_dir());
+        assert!(fs::symlink_metadata(folder.path().join("origamishell-600-6666666666666666.osb")).unwrap().file_type().is_symlink());
+        assert!(prune_folder(folder.path(),1,"not-present").is_err());
+    }
+    #[test]fn webdav_listing_only_accepts_direct_regular_archives(){
+        let base="https://cloud.example/remote.php/dav/files/demo/backups";
+        let parent="/remote.php/dav/files/demo/backups";
+        let make=|path:&str,resource:&str,etag:&str|format!(r#"<d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype>{resource}</d:resourcetype><d:getetag>{etag}</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#);
+        let good="origamishell-100-1111111111111111.osb";
+        let mut xml=String::from(r#"<d:multistatus xmlns:d="DAV:">"#);
+        xml.push_str(&make(&format!("{parent}/{good}"),"","&quot;123abc&quot;"));
+        xml.push_str(&make(&format!("{parent}/origamishell-200-2222222222222222.osb"),"<d:collection/>","&quot;abc&quot;"));
+        xml.push_str(&make(&format!("{parent}/other/origamishell-300-3333333333333333.osb"),"","&quot;abc&quot;"));
+        xml.push_str(&make("https://evil.example/remote.php/dav/files/demo/backups/origamishell-400-4444444444444444.osb","","&quot;abc&quot;"));
+        xml.push_str(&make(&format!("{parent}/notes.osb"),"","&quot;abc&quot;"));
+        xml.push_str("</d:multistatus>");
+        let list=parse_dav_versions(base,xml.as_bytes()).unwrap();
+        assert_eq!(list.len(),1);assert_eq!(list[0].filename,good);assert_eq!(list[0].etag.as_deref(),Some("\"123abc\""));
+        assert!(!valid_etag("W/\"x\""));assert!(!valid_etag("\"a\nb\""));
+    }
     #[test]fn accepts_nextcloud_browser_folder_links(){
         assert_eq!(login_target("https://cloud.example/apps/files/personal/12345").unwrap(),("https://cloud.example".into(),Some(12345)));
         assert_eq!(login_target("https://cloud.example/nextcloud/index.php/apps/files/files/42?dir=%2FTest").unwrap(),("https://cloud.example/nextcloud".into(),Some(42)));

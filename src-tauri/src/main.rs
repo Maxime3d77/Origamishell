@@ -1,4 +1,4 @@
-use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates, cloud};
+use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote, transfer, desktop, updates, cloud, backup::BackupService};
 use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
@@ -6,7 +6,7 @@ use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all="camelCase")]
 struct EditorContext {session_id:String,path:String,theme:String}
-struct AppState { editors: Mutex<HashMap<String, EditorContext>>, sessions: Sessions, config_path: PathBuf, config_lock: Mutex<()>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>>, pending_restore: Arc<Mutex<Option<origamishell_core::vault::PreparedRestore>>>, cloud_login: Arc<Mutex<Option<cloud::LoginFlow>>> }
+struct AppState { editors: Mutex<HashMap<String, EditorContext>>, sessions: Sessions, config_path: PathBuf, config_lock: Arc<Mutex<()>>, backup: Arc<BackupService>, vault: Arc<Mutex<Vault>>, transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, update_lock: Arc<Mutex<()>>, update_restart_path: Arc<Mutex<Option<PathBuf>>>, pending_restore: Arc<Mutex<Option<origamishell_core::vault::PreparedRestore>>>, cloud_login: Arc<Mutex<Option<cloud::LoginFlow>>> }
 #[tauri::command]
 fn load_config(state: State<AppState>) -> Result<Config, String> {
     let _guard = state.config_lock.lock().map_err(|e| e.to_string())?;
@@ -224,12 +224,15 @@ async fn cloud_login_cancel(state:State<'_,AppState>)->Result<(),String>{
 }
 #[tauri::command]
 async fn cloud_backup_folder(state:State<'_,AppState>,folder:String)->Result<cloud::BackupResult,String>{
-    let config={let _lock=state.config_lock.lock().map_err(|e|e.to_string())?;origamishell_core::load_config(&state.config_path)?};
-    let vault=state.vault.clone();
-    tauri::async_runtime::spawn_blocking(move||{
-        let data=vault.lock().map_err(|e|e.to_string())?.snapshot(&config)?;
-        cloud::write_folder(std::path::Path::new(&folder),&data)
-    }).await.map_err(|e|e.to_string())?
+    let service=state.backup.clone();
+    tauri::async_runtime::spawn_blocking(move||service.manual_folder(folder)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+fn cloud_backup_status(state:State<AppState>)->Result<origamishell_core::backup::BackupStatus,String>{state.backup.status()}
+#[tauri::command]
+async fn cloud_list_versions(state:State<'_,AppState>,password:String)->Result<Vec<cloud::ArchiveVersion>,String>{
+    let service=state.backup.clone();
+    tauri::async_runtime::spawn_blocking(move||service.list(password)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn cloud_prepare_restore_file(state:State<'_,AppState>,path:String,master:String)->Result<cloud::RestoreResult,String>{
@@ -246,25 +249,8 @@ async fn cloud_prepare_restore_file(state:State<'_,AppState>,path:String,master:
 }
 #[tauri::command]
 async fn cloud_backup(state:State<'_,AppState>,url:String,username:String,password:String,remember:bool)->Result<cloud::BackupResult,String>{
-    let config={
-        let _lock=state.config_lock.lock().map_err(|e|e.to_string())?;
-        origamishell_core::load_config(&state.config_path)?
-    };
-    let vault=state.vault.clone();
-    tauri::async_runtime::spawn_blocking(move||{
-        let url=cloud::normalize_url(&url)?;
-        let (credential,snapshot)={
-            let mut v=vault.lock().map_err(|e|e.to_string())?;
-            let supplied=!password.is_empty();
-            let password=if supplied{password}else{v.nextcloud_password(&url,&username)?.to_string()};
-            let credential=cloud::SavedCredential{url,username,password};
-            cloud::validate_credential(&credential)?;
-            if remember&&supplied{v.remember_nextcloud(&credential)?;}
-            let snapshot=v.snapshot(&config)?;
-            (credential,snapshot)
-        };
-        cloud::upload(&credential,&snapshot)
-    }).await.map_err(|e|e.to_string())?
+    let service=state.backup.clone();
+    tauri::async_runtime::spawn_blocking(move||service.manual_nextcloud(url,username,password,remember)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn cloud_prepare_restore(state:State<'_,AppState>,url:String,username:String,password:String,filename:String,master:String)->Result<cloud::RestoreResult,String>{
@@ -284,6 +270,7 @@ async fn cloud_prepare_restore(state:State<'_,AppState>,url:String,username:Stri
 }
 #[tauri::command]
 fn cloud_apply_restore(state:State<AppState>)->Result<String,String>{
+    let _backup_guard=state.backup.operation_guard()?;
     if !state.editors.lock().map_err(|e|e.to_string())?.is_empty(){return Err("Fermez tous les éditeurs avant de continuer.".into())}
     if !state.sessions.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
         return Err("Fermez toutes les sessions et terminez les transferts avant la restauration.".into())
@@ -349,6 +336,7 @@ async fn update_open_deb(tag:String,path:String)->Result<(),String>{
 }
 #[tauri::command]
 fn update_restart(app:tauri::AppHandle,state:State<AppState>)->Result<(),String>{
+    let _backup_guard=state.backup.operation_guard()?;
     if !state.editors.lock().map_err(|e|e.to_string())?.is_empty(){return Err("Fermez tous les éditeurs avant de continuer.".into())}
     let _guard=state.update_lock.try_lock().map_err(|_|"Une mise à jour est déjà en cours".to_string())?;
     if !state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
@@ -384,10 +372,13 @@ fn main() {
                 let Some(v)=weak.upgrade() else{break;};
                 if let Ok(mut guard)=v.lock(){guard.expire();};
             });
-            app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), config_path, config_lock: Mutex::new(()), vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
+            let config_lock=Arc::new(Mutex::new(()));
+            let backup=Arc::new(BackupService::new(config_path.clone(),config_lock.clone(),vault.clone()));
+            backup.start();
+            app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_backup_folder, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_write, session_resize, session_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_restart])
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){

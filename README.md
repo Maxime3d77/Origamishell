@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.4.8-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.4.9-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,14 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.4.9-alpha — sauvegardes automatiques et rétention
+
+- **Préférences → Sauvegarde cloud** : activez la sauvegarde automatique après modification des connexions, workspaces, préférences ou du coffre. Une surveillance toutes les 3 secondes regroupe les changements pendant environ 8 secondes. L'état de la dernière sauvegarde réussie est mémorisé localement pour reprendre après redémarrage sans recréer de version identique.
+- Le coffre doit rester déverrouillé ; l'automatisation ne déverrouille jamais le coffre et ne repousse pas son délai d'inactivité. Pour Nextcloud, utilisez SSO ou mémorisez le mot de passe d'application. En cas d'erreur, les sauvegardes sont retentées après une minute, dès que le coffre est disponible et que l'application tourne.
+- **Nombre maximum de versions** : de 1 à 500 ; 0 = conservation illimitée (défaut). Après confirmation de ce réglage, réussite d'une sauvegarde et vérification de son contenu par relecture, rotation des anciennes archives au format généré par OrigamiShell dans la destination actuelle. La nouvelle archive est conservée. Les répertoires, liens symboliques, noms non conformes et fichiers hors du dossier sont exclus ; côté WebDAV, les suppressions vérifient également l'ETag. Une erreur de rotation ne remet pas en cause la nouvelle sauvegarde.
+- **Lister les sauvegardes** : choisissez une archive datée, locale ou Nextcloud, avant de lancer sa vérification/restauration. Les anciennes archives restent déchiffrables avec leur mot de passe maître.
+- Il s'agit de snapshots chiffrés, pas de synchronisation bidirectionnelle ni de sauvegarde des fichiers distants ouverts par SFTP. Si l'application est fermée avant la sauvegarde, les changements persistés sont détectés et sauvegardés à la prochaine ouverture avec coffre déverrouillé. Un client cloud externe doit toujours synchroniser lui-même les fichiers d'un dossier local choisi.
 
 ## Nouveautés 0.4.8-alpha — liens de dossiers Nextcloud
 
