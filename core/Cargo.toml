@@ -1,6 +1,6 @@
 [package]
 name = "origamishell-core"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -20,3 +20,5 @@ tempfile = "3"
 bytes = "1"
 sha2 = "0.10"
 roxmltree = "0.20"
+x11rb = "0.13"
+png = "0.18"

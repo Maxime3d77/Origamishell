@@ -57,7 +57,7 @@ fn set_in(dir:&Path,enabled:bool,exe:Option<&Path>)->Result<bool>{
     let exec=exec_quote(exe)?;
     fs::create_dir_all(dir).map_err(err)?;
     let mut temp=tempfile::NamedTempFile::new_in(dir).map_err(err)?;
-    write!(temp,"[Desktop Entry]\nType=Application\nName=OrigamiShell\nComment=Gestionnaire SSH et SFTP\nExec={exec}\nIcon=origamishell\nTerminal=false\n{MARKER}\nX-GNOME-Autostart-enabled=true\n").map_err(err)?;
+    write!(temp,"[Desktop Entry]\nType=Application\nName=OrigamiShell\nComment=Gestionnaire SSH et SFTP\nExec={exec}\nIcon=origamishell\nStartupWMClass=origamishell\nTerminal=false\n{MARKER}\nX-GNOME-Autostart-enabled=true\n").map_err(err)?;
     temp.as_file().sync_all().map_err(err)?;
     if exists{temp.persist(&path).map_err(err)?;}else{temp.persist_noclobber(&path).map_err(err)?;}
     Ok(true)

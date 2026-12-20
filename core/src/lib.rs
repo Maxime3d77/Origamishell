@@ -299,3 +299,5 @@ pub mod keyring;
 pub mod backup;
 
 pub mod rdp;
+
+mod rdp_branding;

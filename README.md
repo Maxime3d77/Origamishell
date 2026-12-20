@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.5.2-alpha · GPL-3.0-or-later · Linux</p>
+<p align="center">v0.5.3-alpha · GPL-3.0-or-later · Linux</p>
 
 Gestionnaire SSH/SFTP et terminal local open source, pour Linux.
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -26,6 +26,10 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Sauvegarde/restauration de workspaces (ensemble de connexions ; les processus distants ne sont pas restaurés).
 - Neuf thèmes d'interface et de terminal ; police réglable ; couleurs ANSI et sémantiques adaptées à chaque palette.
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
+
+## Nouveautés 0.5.3-alpha — identité visuelle RDP
+
+La fenêtre native FreeRDP reprend le logo OrigamiShell sur X11/XWayland, sans modifier FreeRDP ni installer un outil externe. Elle utilise aussi la classe de fenêtre de l’application pour faciliter le regroupement dans le dock ; ce regroupement dépend de l’environnement de bureau.
 
 ## Nouveautés 0.5.2-alpha — option de certificat RDP
 

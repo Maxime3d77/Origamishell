@@ -1,7 +1,7 @@
 //! Native RDP windows with FreeRDP. Passwords travel only through a private pipe.
 use crate::{Host, Result};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, io::{Read, Write}, path::Path, process::{Child, Command, Stdio}, sync::{Arc, Mutex}, thread, time::Duration};
+use std::{collections::HashMap, io::{Read, Write}, path::Path, process::{Child, Command, Stdio}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, thread, time::Duration};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -101,6 +101,7 @@ fn arguments_for(host: &Host, major: u8) -> Result<Vec<String>> {
         format!("/cert:{}", match opts.certificate.as_str() { "tofu" => "tofu", "ignore" => "ignore", _ => "deny" }),
         if opts.clipboard { "+clipboard" } else { "-clipboard" }.into(),
         format!("/t:OrigamiShell — {}", host.name.chars().filter(|c| !c.is_control()).collect::<String>())];
+    args.push(format!("/wm-class:{}", crate::rdp_branding::DEFAULT_CLASS));
     if opts.security == "auto" { args.push(if major >= 3 { "/sec:rdp:off" } else { "-sec-rdp" }.into()); }
     else { args.push(format!("/sec:{}", opts.security)); }
     args.push(format!("/network:{}", opts.network));
@@ -188,7 +189,9 @@ impl RdpSessions {
             return Err("Mot de passe RDP vide ou non compatible avec la saisie sécurisée FreeRDP".into());
         }
         let binary = engine().ok_or("FreeRDP introuvable. Installez freerdp3-x11 (ou freerdp2-x11), ou freerdp sur Arch Linux.")?;
-        let args = arguments_for(&host, major_version(binary))?;
+        let mut args = arguments_for(&host, major_version(binary))?;
+        let class = crate::rdp_branding::application_class();
+        if let Some(arg) = args.iter_mut().find(|arg| arg.starts_with("/wm-class:")) { *arg = format!("/wm-class:{class}"); }
         let mut map = self.children.lock().map_err(crate::err)?;
         if map.contains_key(&id) { return Err("Session RDP déjà ouverte".into()); }
         let mut command = command_for(binary);
@@ -201,16 +204,19 @@ impl RdpSessions {
         let diagnostic = Arc::new(Mutex::new(None));
         let stdout = child.stdout.take().map(|stream| { let d = diagnostic.clone(); thread::spawn(move || read_diagnostics(stream,d)) });
         let stderr = child.stderr.take().map(|stream| { let d = diagnostic.clone(); thread::spawn(move || read_diagnostics(stream,d)) });
+        let branding_stop=Arc::new(AtomicBool::new(false));
+        crate::rdp_branding::watch(child.id(),class,branding_stop.clone());
         let child = Arc::new(Mutex::new(child));
         map.insert(id.clone(), child.clone());
         drop(map);
         let sessions = self.clone();
         thread::spawn(move || {
             loop {
-                let status = match child.lock() { Ok(mut c) => c.try_wait(), Err(_) => break };
+                let status = match child.lock() { Ok(mut c) => c.try_wait(), Err(_) => { branding_stop.store(true,Ordering::Release); break; } };
                 match status {
                     Ok(None) => thread::sleep(Duration::from_millis(200)),
                     result => {
+                        branding_stop.store(true,Ordering::Release);
                         if let Ok(mut map) = sessions.children.lock() {
                             if map.get(&id).is_some_and(|c| Arc::ptr_eq(c, &child)) { map.remove(&id); }
                         }
@@ -252,7 +258,7 @@ mod tests {
     #[test]
     fn safe_default_flags() {
         let args = arguments(&host()).unwrap();
-        for flag in ["/v:[2001:db8::1]:3389", "/from-stdin:force", "/cert:deny", "/sec:nla", "+clipboard", "/dynamic-resolution", "+auto-reconnect"] {
+        for flag in ["/v:[2001:db8::1]:3389", "/from-stdin:force", "/wm-class:origamishell", "/cert:deny", "/sec:nla", "+clipboard", "/dynamic-resolution", "+auto-reconnect"] {
             assert!(args.contains(&flag.to_string()), "missing {flag}");
         }
         assert!(!args.iter().any(|s| s.starts_with("/p:") || s == "/cert:ignore"));

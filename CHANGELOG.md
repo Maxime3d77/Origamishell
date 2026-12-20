@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3-alpha
+- RDP : logo OrigamiShell dans la fenêtre native FreeRDP (X11/XWayland), classe de fenêtre cohérente pour faciliter le regroupement dans le dock.
+- Identification du processus de chaque session avant application du logo ; aucun changement des réglages de connexion, du coffre ou des certificats.
+
 ## 0.5.2-alpha
 - RDP : mode Ignorer le certificat configurable par profil, avec confirmation explicite et indicateur d’avertissement. La vérification stricte reste la valeur par défaut ; aucune désactivation automatique.
 - Ne modifie pas le mode NLA/TLS. Une erreur d’identifiants reste possible indépendamment du certificat.

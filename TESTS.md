@@ -116,3 +116,8 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Le profil neuf et les profils migrés restent en mode strict.
 - Le passage à Ignorer, ou un changement d’adresse/port avec ce mode, demande une confirmation ; annuler ne doit pas sauvegarder les modifications.
 - Le mode Ignorer est visible dans l’onglet RDP. Les tests de génération d’arguments couvrent FreeRDP 2 et 3 ; la recette sur serveur réel reste à effectuer.
+
+## 0.5.3 — identité visuelle RDP
+- Ouvrir une session RDP sous KDE ou GNOME X11, puis Wayland/XWayland. Vérifier le logo dans la barre de titre, le sélecteur de fenêtres et la barre des tâches ; le regroupement dépend du gestionnaire de fenêtres.
+- Ouvrir deux sessions RDP simultanées depuis OrigamiShell et une instance FreeRDP indépendante. Seules les fenêtres lancées par OrigamiShell doivent recevoir son logo. Fermer puis reconnecter une session.
+- Tests unitaires : format EWMH ARGB des logos intégrés et filtrage de classe FreeRDP.
