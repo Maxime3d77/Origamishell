@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.7.1-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
+<p align="center">v0.7.2-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
 
 Gestionnaire SSH/SFTP/RDP et terminal local open source, pour Linux et Windows (alpha).
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -28,9 +28,9 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600 sous Linux ou protégé par les ACL du profil utilisateur Windows. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
 
 ## Windows 10/11 x64 — première alpha
-- L’installateur Windows `OrigamiShell_0.7.1_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
+- L’installateur Windows `OrigamiShell_0.7.2_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
 - Terminal local PowerShell via ConPTY ; SSH et SFTP en console via le **Client OpenSSH** de Windows (fonctionnalité facultative, à installer si absent). Onglets, duplication, snippets, thèmes et tmux distant restent accessibles.
-- Coffre chiffré, trousseau Gestionnaire d’identifiants Windows et sauvegardes Nextcloud/dossier. Les chemins locaux doivent être adaptés à la machine. L’authentification SSH est interactive ou via clé locale/agent ; aucun secret du coffre n’est transmis automatiquement au moteur Windows. Le SFTP graphique, l’éditeur distant et les commandes de supervision nécessitent une clé locale/agent et une empreinte déjà vérifiée. Le SFTP console permet une saisie interactive du mot de passe.
+- Coffre chiffré, trousseau Gestionnaire d’identifiants Windows et sauvegardes Nextcloud/dossier. Les chemins locaux doivent être adaptés à la machine. Pour un compte du coffre, le moteur SSH intégré prend en charge les mots de passe, clés privées et passphrases sans les écrire sur disque ni les transmettre en arguments. Le terminal, le SFTP graphique, l’éditeur distant et la supervision partagent la connexion authentifiée. À la première connexion, comparer l’empreinte SHA-256 affichée à celle communiquée par l’administrateur ; une empreinte modifiée est refusée. Les empreintes de ce moteur sont enregistrées dans `%USERPROFILE%/.ssh/origamishell-hostkeys.json`, indépendamment d’OpenSSH. Le mode manuel OpenSSH (notamment SFTP console) reste disponible ; le RDP utilise toujours la fenêtre native de Windows.
 - RDP via `mstsc.exe`, fenêtre native séparée, presse-papiers, audio, multimoniteur, mise à l’échelle. Authentification par Windows, pas d’injection automatique du coffre. Pas d’intégration RDP à l’onglet ni partage ciblé d’un dossier ; les réglages FreeRDP spécifiques ne sont pas tous transposables. Le mode certificat « première confiance » correspond à la confirmation Windows, pas à l’épinglage FreeRDP.
 - Mise à jour : sélection du nouvel installateur EXE, contrôle de taille et SHA-256 par GitHub, lancement de l’installateur après fermeture des sessions. Aucun changement du format Linux.
 

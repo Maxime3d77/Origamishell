@@ -132,7 +132,7 @@ pub fn save_config(path: &Path, config: &Config) -> Result<()> {
 #[serde(rename_all = "lowercase")]
 pub enum Mode { Ssh, Sftp, Local }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool }
+pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool, #[serde(default)] pub trusted_fingerprint: String }
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TerminalEvent { Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
@@ -196,13 +196,21 @@ struct Session {
     _auth: Option<auth::PreparedAuth>,
 }
 #[derive(Clone, Default)]
-pub struct Sessions { inner: Arc<Mutex<HashMap<String, Arc<Session>>>> }
+pub struct Sessions { inner: Arc<Mutex<HashMap<String, Arc<Session>>>>, #[cfg(any(windows,test))] native:native_ssh::NativeSessions }
 impl Sessions {
-    pub fn is_empty(&self)->Result<bool>{Ok(self.inner.lock().map_err(err)?.is_empty())}
+    pub fn is_empty(&self)->Result<bool>{
+        #[cfg(any(windows,test))] if !self.native.is_empty()?{return Ok(false)}
+        Ok(self.inner.lock().map_err(err)?.is_empty())}
     pub fn open(&self, req: SessionRequest, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
         self.open_with_credential(req, None, sink)
     }
     pub fn open_with_credential(&self, req: SessionRequest, credential: Option<auth::Credential>, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
+        #[cfg(any(windows,test))]
+        if !matches!(req.mode,Mode::Local)&&!req.manual_auth&&req.host.as_ref().is_some_and(|h|!h.credential_id.is_empty()){
+            if self.inner.lock().map_err(err)?.contains_key(&req.id){return Err("Session déjà ouverte".into())}
+            return self.native.open(req,credential.ok_or("Compte du coffre indisponible")?,sink);
+        }
+        #[cfg(any(windows,test))] if self.native.contains(&req.id)?{return Err("Session déjà ouverte".into())}
         let prepared = if matches!(req.mode, Mode::Local) { None } else {
             let host = req.host.as_ref().ok_or("Connexion manquante")?;
             host.validate()?;
@@ -249,26 +257,31 @@ impl Sessions {
         self.inner.lock().map_err(err)?.get(id).cloned().ok_or_else(|| "Session fermée".into())
     }
     pub fn remote(&self, id: &str) -> Result<Arc<remote::RemoteControl>> {
+        #[cfg(any(windows,test))] if self.native.contains(id)?{return self.native.remote(id)}
         self.get(id)?.remote.clone().ok_or_else(|| "Ouvrez une session SSH et authentifiez-vous d'abord".into())
     }
     pub fn write(&self, id: &str, data: &str) -> Result<()> {
         if data.len() > 1024 * 1024 { return Err("Entrée trop volumineuse".into()); }
+        #[cfg(any(windows,test))] if self.native.contains(id)?{return self.native.write(id,data)}
         let s = self.get(id)?;
         let mut writer = s.writer.lock().map_err(err)?;
         writer.write_all(data.as_bytes()).map_err(err)?;
         writer.flush().map_err(err)
     }
     pub fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<()> {
+        #[cfg(any(windows,test))] if self.native.contains(id)?{return self.native.resize(id,rows,cols)}
         let s = self.get(id)?;
         let result = s.master.lock().map_err(err)?.resize(dimensions(rows, cols)).map_err(err);
         result
     }
     pub fn close(&self, id: &str) -> Result<()> {
+        #[cfg(any(windows,test))] if self.native.contains(id)?{return self.native.close(id)}
         let session = self.inner.lock().map_err(err)?.remove(id);
         if let Some(session) = session { let _ = session.killer.lock().map_err(err)?.kill(); }
         Ok(())
     }
     pub fn close_all(&self) {
+        #[cfg(any(windows,test))] self.native.close_all();
         let ids = self.inner.lock().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
         for id in ids { let _ = self.close(&id); }
     }
@@ -314,7 +327,7 @@ mod tests {
     #[cfg(unix)] #[test] fn terminal_local() {
         let sessions = Sessions::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80, manual_auth:false }, move |e| { let _ = tx.send(e); }).unwrap();
+        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80, manual_auth:false, trusted_fingerprint:String::new() }, move |e| { let _ = tx.send(e); }).unwrap();
         sessions.write("pty-test", "printf 'ORIGAMI_%s\\n' PTY_OK\nexit\n").unwrap();
         let mut output = Vec::new();
         loop {
@@ -355,3 +368,6 @@ pub mod rdp;
 pub mod rdp_embed;
 mod rdp_options;
 pub mod platform;
+
+#[cfg(any(windows,test))]
+mod native_ssh;

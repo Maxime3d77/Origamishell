@@ -9,16 +9,18 @@ use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, process::{Child,Command}, time::timeout};
 use tempfile::TempDir;
 
-pub struct RemoteControl { host: Host, #[cfg(unix)] _dir: TempDir, #[cfg(unix)] socket: PathBuf }
+pub struct RemoteControl { host: Host, #[cfg(any(windows,test))] native:Option<std::sync::Arc<crate::native_ssh::Connection>>, #[cfg(unix)] _dir: TempDir, #[cfg(unix)] socket: PathBuf }
 impl RemoteControl {
     pub fn new(host: Host) -> Result<Self> {
         host.validate()?;
-        #[cfg(windows)] {return Ok(Self{host});}
+        #[cfg(windows)] {return Ok(Self{host,native:None});}
         #[cfg(unix)] {let dir = tempfile::Builder::new().prefix("origami-").tempdir_in("/tmp").map_err(err)?;
         crate::platform::private_dir(dir.path()).map_err(err)?;
         let socket=dir.path().join("ssh.sock");
-        Ok(Self{host,_dir:dir,socket})}
+        Ok(Self{host,#[cfg(test)] native:None,_dir:dir,socket})}
     }
+    #[cfg(any(windows,test))]
+    pub(crate) fn from_native(host:Host,native:std::sync::Arc<crate::native_ssh::Connection>)->Result<Self>{let mut r=Self::new(host)?;r.native=Some(native);Ok(r)}
     #[cfg(unix)] pub fn socket(&self) -> &Path { &self.socket }
     #[cfg(unix)] fn command(&self, subsystem: bool) -> Result<Command> {
         use std::os::unix::fs::FileTypeExt;
@@ -49,12 +51,14 @@ impl RemoteControl {
         Ok(c)
     }
     pub async fn sftp(&self)->Result<RemoteSftp>{
+        #[cfg(any(windows,test))] if let Some(conn)=&self.native{return RemoteSftp::from_channel(conn.sftp_channel().await?).await;}
         let mut c=self.command(true)?;
         let child=c.arg("sftp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?;
         RemoteSftp::from_child(child).await
     }
     pub async fn rename(&self,source:&str,destination:&str)->Result<()> {
         mutation_path(source)?;mutation_path(destination)?;
+        #[cfg(any(windows,test))] if let Some(conn)=&self.native{let stream=conn.sftp_channel().await?.into_stream();let (mut output,mut input)=tokio::io::split(stream);return timeout(Duration::from_secs(30),rename_v3(&mut input,&mut output,source,destination)).await.map_err(|_|"Délai SFTP dépassé".to_string())?;}
         let mut c=self.command(true)?;
         let mut child=c.arg("sftp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?;
         let mut input=child.stdin.take().ok_or("Canal SFTP indisponible")?;
@@ -66,6 +70,7 @@ impl RemoteControl {
     }
     pub async fn exec(&self,command:&str)->Result<CommandResult>{
         if command.trim().is_empty()||command.len()>16384||command.contains('\0'){return Err("Commande invalide".into())}
+        #[cfg(any(windows,test))] if let Some(conn)=&self.native{return conn.exec(command).await;}
         let mut c=self.command(false)?;
         let mut child=c.arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
         let stdout=child.stdout.take().ok_or("Sortie indisponible")?;
@@ -84,17 +89,23 @@ async fn capture(mut r:impl AsyncRead+Unpin)->Result<Vec<u8>>{
 }
 #[derive(Serialize)] pub struct CommandResult { pub stdout:String,pub stderr:String,pub code:Option<i32> }
 pub const MONITOR_COMMAND:&str=r#"LC_ALL=C; export LC_ALL; printf 'LOAD '; cut -d' ' -f1-3 /proc/loadavg; printf 'UPTIME '; cut -d' ' -f1 /proc/uptime; awk '/^MemTotal:/{t=$2}/^MemAvailable:/{a=$2}END{if(t>0)printf "MEM %d %d\n",t,a}' /proc/meminfo; df -Pk / | awk 'NR==2{printf "DISK %s %s\n",$2,$3}'; awk '/^cpu /{printf "CPU1";for(i=2;i<=9;i++)printf " %s",$i;print ""}' /proc/stat; sleep 1; awk '/^cpu /{printf "CPU2";for(i=2;i<=9;i++)printf " %s",$i;print ""}' /proc/stat"#;
-pub struct RemoteSftp { pub client:Sftp, child:Child }
+pub struct RemoteSftp { pub client:Sftp, child:Option<Child> }
 impl RemoteSftp {
     pub async fn from_child(mut child:Child)->Result<Self>{
         let stdin=child.stdin.take().ok_or("Canal SFTP indisponible")?;
         let stdout=child.stdout.take().ok_or("Canal SFTP indisponible")?;
         let client=timeout(Duration::from_secs(10),Sftp::new(stdin,stdout,SftpOptions::default())).await.map_err(|_|"Délai de connexion SFTP dépassé")?.map_err(err)?;
-        Ok(Self{client,child})
+        Ok(Self{client,child:Some(child)})
+    }
+    #[cfg(any(windows,test))]
+    pub(crate) async fn from_channel(ch:crate::native_ssh::NativeChannel)->Result<Self>{
+        let (r,w)=tokio::io::split(ch.into_stream());
+        let client=timeout(Duration::from_secs(10),Sftp::new(w,r,SftpOptions::default())).await.map_err(|_|"Délai de connexion SFTP dépassé")?.map_err(err)?;
+        Ok(Self{client,child:None})
     }
     pub async fn finish(self){
         let _=timeout(Duration::from_secs(3),self.client.close()).await;
-        let mut child=self.child;let _=timeout(Duration::from_secs(3),child.wait()).await;
+        if let Some(mut child)=self.child{let _=timeout(Duration::from_secs(3),child.wait()).await;}
     }
 }
 pub(crate) fn checked(path:&str)->Result<&Path>{

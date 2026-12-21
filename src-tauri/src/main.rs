@@ -21,8 +21,7 @@ fn save_config(state: State<AppState>, config: Config) -> Result<(), String> {
     state.vault.lock().map_err(|e|e.to_string())?.set_idle_minutes(config.vault_idle_minutes)
 }
 #[tauri::command]
-async fn session_open(state: State<'_, AppState>, mut request: SessionRequest, output: Channel<TerminalEvent>) -> Result<(), String> {
-    if cfg!(windows){request.manual_auth=true;}
+async fn session_open(state: State<'_, AppState>, request: SessionRequest, output: Channel<TerminalEvent>) -> Result<(), String> {
     let vault = state.vault.clone();
     let sessions = state.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || {

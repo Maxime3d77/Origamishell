@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2-alpha
+- Windows : sélection et authentification des comptes SSH du coffre (mot de passe, clé privée et passphrase) via un transport Rust intégré.
+- SFTP graphique, éditeur et supervision réutilisent la même connexion SSH authentifiée, sans redemander les secrets.
+- Première connexion : confirmation de l’empreinte SHA-256 ; une empreinte modifiée est bloquée.
+- Le mode manuel OpenSSH reste possible ; SFTP console et RDP natif restent interactifs sous Windows.
+
 ## 0.7.1-alpha
 - Windows : exécutable graphique natif sans console CMD associée (fermer une console ne ferme plus le processus de l’application).
 - Windows : SSH non interactif (SFTP et supervision) lancé sans fenêtre de console supplémentaire.

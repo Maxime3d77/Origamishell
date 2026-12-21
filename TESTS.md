@@ -138,3 +138,7 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Cible x86_64-pc-windows-msvc : vérifier le cœur Rust et les tests par cargo check --tests ; GitHub Actions exécute les tests Windows et génère le NSIS.
 - Recette sur Windows 10/11 x64 : installation actuelle utilisateur, démarrage puis mise à jour EXE, connexion SSH interactive, hôte connu puis SFTP avec clé/agent, clavier / copier-coller / duplication, coffre et restauration Nextcloud, RDP mstsc par NLA. Tester refus de certificat, fermeture/reconnexion et redirection du presse-papiers.
 - L’installateur est non signé. Pas encore de validation d’une session réelle sur Windows dans cet environnement Linux.
+
+## 0.7.2-alpha / coffre sous Windows
+- Le transport natif est compilé et testé sur Linux et Windows par les tests Rust. Le serveur SSH de recette vérifie refus de clé hôte inconnue/modifiée, mot de passe, clé claire et clé protégée, PTY, exécution de commande et ouverture d’un canal SFTP sans réauthentification.
+- Recette Windows : associer un compte du coffre à un profil SSH, vérifier l’empreinte initiale, ouvrir deux onglets puis transférer un fichier dans le gestionnaire SFTP et éditer un fichier de recette. Tester aussi mot de passe incorrect, passphrase, fermeture et reconnexion.

@@ -1,0 +1,352 @@
+//! Native SSH transport for Windows vault accounts. The credential is used only
+//! during the SSH authentication exchange. Additional channels share the
+//! authenticated connection, not a stored plaintext credential.
+use crate::{auth::Credential, Host, Result, SessionRequest, TerminalEvent, err};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use russh::{client, Channel, ChannelMsg, Disconnect, keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate}};
+use std::{collections::HashMap, io::Write, path::{Path,PathBuf}, sync::{Arc,Mutex,OnceLock}, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+
+const CONNECT_TIMEOUT:Duration=Duration::from_secs(30);
+const CHANNEL_TIMEOUT:Duration=Duration::from_secs(15);
+const UNKNOWN:&str="SSH_HOST_UNKNOWN:";
+static PIN_LOCK:Mutex<()>=Mutex::new(());
+static RUNTIME:OnceLock<std::result::Result<tokio::runtime::Runtime,String>>=OnceLock::new();
+fn runtime()->Result<&'static tokio::runtime::Runtime>{
+    RUNTIME.get_or_init(||tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(err)).as_ref().map_err(Clone::clone)
+}
+fn pins(path:&Path)->Result<HashMap<String,String>>{
+    match std::fs::metadata(path){
+        Ok(m) if m.is_file()&&m.len()<=1024*1024=>serde_json::from_slice(&std::fs::read(path).map_err(err)?).map_err(|_|"Fichier d’empreintes SSH illisible".into()),
+        Ok(_)=>Err("Fichier d’empreintes SSH invalide".into()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(HashMap::new()),
+        Err(e)=>Err(err(e))
+    }
+}
+fn check_pin(path:&Path,endpoint:&str,fingerprint:&str,approved:&str,save:bool)->Result<bool>{
+    let _guard=PIN_LOCK.lock().map_err(err)?;
+    let mut keys=pins(path)?;
+    if let Some(expected)=keys.get(endpoint){
+        if expected!=fingerprint{return Err(format!("Empreinte SSH MODIFIÉE pour {endpoint}. Attendue : {expected} ; reçue : {fingerprint}. Connexion bloquée. Vérifiez le serveur auprès de votre administrateur."))}
+        return Ok(true)
+    }
+    if approved!=fingerprint{return Ok(false)}
+    if save{
+        let parent=path.parent().ok_or("Dossier d’empreintes requis")?;
+        std::fs::create_dir_all(parent).map_err(err)?;
+        keys.insert(endpoint.into(),fingerprint.into());
+        let mut f=tempfile::NamedTempFile::new_in(parent).map_err(err)?;
+        f.write_all(&serde_json::to_vec_pretty(&keys).map_err(err)?).map_err(err)?;
+        f.as_file().sync_all().map_err(err)?;
+        f.persist(path).map_err(err)?;
+    }
+    Ok(true)
+}
+struct Handler{
+    endpoint:String,
+    pin_path:PathBuf,
+    approved:String,
+    received:Arc<Mutex<Option<String>>>,
+    refusal:Arc<Mutex<Option<String>>>,
+}
+impl client::Handler for Handler{
+    type Error=russh::Error;
+    async fn check_server_key(&mut self, server:&PublicKeyOrCertificate)->std::result::Result<bool,russh::Error>{
+        // Only pin raw server keys, not unvalidated certificates.
+        if server.certificate().is_some(){
+            if let Ok(mut r)=self.refusal.lock(){*r=Some("Certificat SSH du serveur non pris en charge ; utilisez la connexion manuelle OpenSSH.".into());}
+            return Ok(false)
+        }
+        let fingerprint=server.public_key().fingerprint(HashAlg::Sha256).to_string();
+        if let Ok(mut r)=self.received.lock(){*r=Some(fingerprint.clone());}
+        match check_pin(&self.pin_path,&self.endpoint,&fingerprint,&self.approved,false){
+            Ok(true)=>Ok(true),
+            Ok(false)=>{if let Ok(mut r)=self.refusal.lock(){*r=Some(format!("{UNKNOWN}{fingerprint}"));}Ok(false)},
+            Err(e)=>{if let Ok(mut r)=self.refusal.lock(){*r=Some(e);}Ok(false)}
+        }
+    }
+}
+
+pub(crate) struct Connection{handle:client::Handle<Handler>}
+pub(crate) type NativeChannel=Channel<client::Msg>;
+impl Connection{
+    async fn connect(host:&Host,credential:Credential,approved:&str,pin_path:PathBuf)->Result<Arc<Self>>{
+        let received=Arc::new(Mutex::new(None));
+        let refusal=Arc::new(Mutex::new(None));
+        let endpoint=format!("[{}]:{}",host.address.to_ascii_lowercase(),host.port);
+        let handler=Handler{endpoint:endpoint.clone(),pin_path:pin_path.clone(),approved:approved.into(),received:received.clone(),refusal:refusal.clone()};
+        let cfg=client::Config{keepalive_interval:Some(Duration::from_secs(20)),keepalive_max:3,..Default::default()};
+        let mut handle=match timeout(CONNECT_TIMEOUT,client::connect(Arc::new(cfg),(host.address.as_str(),host.port),handler)).await{
+            Ok(Ok(h))=>h,
+            Ok(Err(e))=>return Err(refusal.lock().map_err(err)?.clone().unwrap_or_else(||format!("Connexion SSH impossible : {e}"))),
+            Err(_)=>return Err("Délai de connexion SSH dépassé".into())
+        };
+        let fp=received.lock().map_err(err)?.clone().ok_or("Empreinte SSH indisponible")?;
+        if !check_pin(&pin_path,&endpoint,&fp,approved,true)?{return Err("Empreinte SSH non approuvée".into())}
+        // No secrets in command line, environment, temporary files or terminal input.
+        let auth=timeout(CONNECT_TIMEOUT,async{
+            match credential{
+                Credential::Password(password)=>{
+                    handle.authenticate_password(host.username.clone(),password.to_string()).await.map_err(|_|"Authentification SSH par mot de passe impossible".to_string())
+                }
+                Credential::Key(key)=>key_auth(&mut handle,&host.username,&key,None).await,
+                Credential::ProtectedKey(key,phrase)=>key_auth(&mut handle,&host.username,&key,Some(&phrase)).await,
+            }
+        }).await.map_err(|_|"Délai d’authentification SSH dépassé")??;
+        if !auth.success(){let _=handle.disconnect(Disconnect::ByApplication,"Authentication refused","").await;return Err("Authentification SSH refusée : vérifiez le compte du coffre et les autorisations du serveur.".into())}
+        Ok(Arc::new(Self{handle}))
+    }
+    async fn channel(&self)->Result<NativeChannel>{
+        timeout(CHANNEL_TIMEOUT,self.handle.channel_open_session()).await.map_err(|_|"Délai d’ouverture du canal SSH dépassé")?.map_err(err)
+    }
+    pub(crate) async fn sftp_channel(&self)->Result<NativeChannel>{
+        let mut ch=self.channel().await?;
+        ch.request_subsystem(true,"sftp").await.map_err(err)?;
+        reply(&mut ch).await?;
+        Ok(ch)
+    }
+    pub(crate) async fn exec(&self,command:&str)->Result<crate::remote::CommandResult>{
+        let mut ch=self.channel().await?;
+        ch.exec(true,command.as_bytes().to_vec()).await.map_err(err)?;
+        reply(&mut ch).await?;
+        let mut stdout=Vec::new();let mut stderr=Vec::new();let mut code=None;
+        timeout(Duration::from_secs(30),async{
+            while let Some(msg)=ch.wait().await{
+                match msg{
+                    ChannelMsg::Data{data}=>{if stdout.len()+data.len()>1024*1024{return Err("Sortie distante trop volumineuse".to_string())}stdout.extend_from_slice(&data);}
+                    ChannelMsg::ExtendedData{data,..}=>{if stderr.len()+data.len()>1024*1024{return Err("Sortie distante trop volumineuse".to_string())}stderr.extend_from_slice(&data);}
+                    ChannelMsg::ExitStatus{exit_status}=>code=i32::try_from(exit_status).ok(),
+                    ChannelMsg::Close=>break,
+                    _=>{}
+                }
+            }
+            Ok(crate::remote::CommandResult{stdout:String::from_utf8_lossy(&stdout).into_owned(),stderr:String::from_utf8_lossy(&stderr).into_owned(),code})
+        }).await.map_err(|_|"Délai de commande distante dépassé".to_string())?
+    }
+    async fn disconnect(&self){let _=timeout(Duration::from_secs(3),self.handle.disconnect(Disconnect::ByApplication,"OrigamiShell","")).await;}
+}
+async fn key_auth(handle:&mut client::Handle<Handler>,user:&str,key:&str,passphrase:Option<&str>)->Result<russh::client::AuthResult>{
+    let parsed=russh::keys::decode_secret_key(key,passphrase).map_err(|_|"Clé SSH invalide ou phrase secrète incorrecte. Vérifiez le coffre.".to_string())?;
+    let hash=handle.best_supported_rsa_hash().await.map_err(err)?.flatten();
+    handle.authenticate_publickey(user.to_owned(),PrivateKeyWithHashAlg::new(Arc::new(parsed),hash)).await.map_err(|_|"Authentification SSH par clé impossible".into())
+}
+async fn reply(ch:&mut NativeChannel)->Result<()>{
+    timeout(CHANNEL_TIMEOUT,async{
+        loop{match ch.wait().await{
+            Some(ChannelMsg::Success)=>return Ok(()),
+            Some(ChannelMsg::WindowAdjusted{..})=>{},
+            _=>return Err("Le serveur a refusé la demande de canal SSH".into())
+        }}
+    }).await.map_err(|_|"Délai de réponse du serveur SSH dépassé".to_string())?
+}
+
+enum Control{Write(String),Resize(u16,u16)}
+struct Session{conn:Arc<Connection>,input:mpsc::Sender<Control>,host:Host}
+#[derive(Clone,Default)]
+pub(crate) struct NativeSessions{sessions:Arc<Mutex<HashMap<String,Arc<Session>>>>}
+impl NativeSessions{
+    pub(crate) fn contains(&self,id:&str)->Result<bool>{Ok(self.sessions.lock().map_err(err)?.contains_key(id))}
+    pub(crate) fn is_empty(&self)->Result<bool>{Ok(self.sessions.lock().map_err(err)?.is_empty())}
+    pub(crate) fn open(&self,req:SessionRequest,credential:Credential,sink:impl Fn(TerminalEvent)+Send+'static)->Result<()>{
+        if req.id.is_empty()||req.id.len()>100||self.contains(&req.id)?{return Err("Session invalide ou déjà ouverte".into())}
+        let host=req.host.clone().ok_or("Profil SSH requis")?;host.validate()?;
+        if host.protocol!="ssh"{return Err("Profil SSH requis".into())}
+        if !matches!(req.mode,crate::Mode::Ssh){return Err("Ouvrez une session SSH puis le gestionnaire SFTP graphique. Le mode SFTP console reste disponible en connexion manuelle.".into())}
+        let pin_path=crate::platform::home().ok_or("Dossier personnel indisponible")?.join(".ssh").join("origamishell-hostkeys.json");
+        let (conn,channel)=runtime()?.block_on(async{
+            let conn=Connection::connect(&host,credential,&req.trusted_fingerprint,pin_path).await?;
+            let result=async{
+                let mut ch=conn.channel().await?;
+                let dims=crate::dimensions(req.rows,req.cols);
+                ch.request_pty(true,"xterm-256color",u32::from(dims.cols),u32::from(dims.rows),0,0,&[(russh::Pty::ECHO,1)]).await.map_err(err)?;
+                reply(&mut ch).await?;
+                if host.tmux{ch.exec(true,crate::tmux_command(&host.id).into_bytes()).await.map_err(err)?;}
+                else{ch.request_shell(true).await.map_err(err)?;}
+                reply(&mut ch).await?;
+                Ok::<_,String>(ch)
+            }.await;
+            match result{Ok(ch)=>Ok((conn,ch)),Err(e)=>{conn.disconnect().await;Err(e)}}
+        })?;
+        let (input,rx)=mpsc::channel(128);
+        let session=Arc::new(Session{conn,input,host});
+        {
+            let mut map=self.sessions.lock().map_err(err)?;
+            if map.contains_key(&req.id){let c=session.conn.clone();runtime()?.spawn(async move{c.disconnect().await;});return Err("Session déjà ouverte".into())}
+            map.insert(req.id.clone(),session.clone());
+        }
+        let map=self.sessions.clone();let id=req.id;
+        runtime()?.spawn(async move{
+            let mut sink=sink;
+            let code=terminal(channel,rx,&mut sink).await;
+            session.conn.disconnect().await;
+            if let Ok(mut m)=map.lock(){if m.get(&id).is_some_and(|s|Arc::ptr_eq(s,&session)){m.remove(&id);}}
+            match code{
+                Ok(code)=>sink(TerminalEvent::Exit{code}),
+                Err(_)=>{sink(TerminalEvent::Error{message:"Connexion SSH interrompue (Connection reset by peer).".into()});sink(TerminalEvent::Exit{code:Some(255)});}
+            }
+        });
+        Ok(())
+    }
+    fn get(&self,id:&str)->Result<Arc<Session>>{self.sessions.lock().map_err(err)?.get(id).cloned().ok_or("Session SSH fermée".into())}
+    pub(crate) fn write(&self,id:&str,data:&str)->Result<()>{
+        self.get(id)?.input.try_send(Control::Write(data.to_owned())).map_err(|_|"Canal SSH occupé ou fermé".into())
+    }
+    pub(crate) fn resize(&self,id:&str,rows:u16,cols:u16)->Result<()>{
+        self.get(id)?.input.try_send(Control::Resize(rows,cols)).map_err(|_|"Canal SSH occupé ou fermé".into())
+    }
+    pub(crate) fn remote(&self,id:&str)->Result<Arc<crate::remote::RemoteControl>>{
+        let s=self.get(id)?;Ok(Arc::new(crate::remote::RemoteControl::from_native(s.host.clone(),s.conn.clone())?))
+    }
+    pub(crate) fn close(&self,id:&str)->Result<()>{
+        if let Some(s)=self.sessions.lock().map_err(err)?.remove(id){runtime()?.spawn(async move{s.conn.disconnect().await;});}
+        Ok(())
+    }
+    pub(crate) fn close_all(&self){
+        let ids=self.sessions.lock().map(|m|m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        for id in ids{let _=self.close(&id);}
+    }
+}
+async fn terminal(mut ch:NativeChannel,mut rx:mpsc::Receiver<Control>,sink:&mut (impl Fn(TerminalEvent)+Send+'static))->Result<Option<u32>>{
+    let mut exit=None;
+    loop{
+        tokio::select!{
+            msg=ch.wait()=>match msg{
+                Some(ChannelMsg::Data{data})|Some(ChannelMsg::ExtendedData{data,..})=>sink(TerminalEvent::Data{base64:STANDARD.encode(data)}),
+                Some(ChannelMsg::ExitStatus{exit_status})=>exit=Some(exit_status),
+                Some(ChannelMsg::Close)=>return Ok(exit),
+                None=>return if exit.is_some(){Ok(exit)}else{Err("Connexion SSH interrompue".into())},
+                _=>{}
+            },
+            input=rx.recv()=>match input{
+                Some(Control::Write(data))=>timeout(CHANNEL_TIMEOUT,ch.data_bytes(data.into_bytes())).await.map_err(|_|"Délai d’écriture SSH dépassé")?.map_err(err)?,
+                Some(Control::Resize(rows,cols))=>{let dims=crate::dimensions(rows,cols);timeout(CHANNEL_TIMEOUT,ch.window_change(u32::from(dims.cols),u32::from(dims.rows),0,0)).await.map_err(|_|"Délai de redimensionnement SSH dépassé")?.map_err(err)?;},
+                None=>return Ok(exit)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn pin_is_explicit_and_never_automatically_replaced(){
+        let folder=tempfile::tempdir().unwrap();let path=folder.path().join("pins.json");
+        let endpoint="[example.org]:22";
+        assert!(!check_pin(&path,endpoint,"SHA256:first","",true).unwrap());assert!(!path.exists());
+        assert!(!check_pin(&path,endpoint,"SHA256:first","SHA256:wrong",true).unwrap());
+        assert!(check_pin(&path,endpoint,"SHA256:first","SHA256:first",true).unwrap());
+        assert!(check_pin(&path,endpoint,"SHA256:first","",false).unwrap());
+        assert!(check_pin(&path,endpoint,"SHA256:changed","SHA256:changed",true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod transport_tests{
+    use super::*;
+    use russh::{server::{self,Server as _},ChannelId,Pty,keys::{Algorithm,PrivateKey,PublicKey,ssh_key::LineEnding}};
+    use std::{collections::HashMap,sync::atomic::{AtomicUsize,Ordering}};
+    use zeroize::Zeroizing;
+    #[derive(Clone)]
+    struct TestServer{
+        key:PublicKey,auths:Arc<AtomicUsize>,sftp:HashMap<ChannelId,Vec<u8>>
+    }
+    impl server::Server for TestServer{
+        type Handler=Self;
+        fn new_client(&mut self,_:Option<std::net::SocketAddr>)->Self{self.clone()}
+    }
+    impl server::Handler for TestServer{
+        type Error=russh::Error;
+        async fn auth_password(&mut self,user:&str,password:&str)->std::result::Result<server::Auth,Self::Error>{
+            self.auths.fetch_add(1,Ordering::SeqCst);
+            Ok(if user=="demo"&&password=="test-only-password"{server::Auth::Accept}else{server::Auth::reject()})
+        }
+        async fn auth_publickey(&mut self,user:&str,key:server::VerifiedPublicKey<'_>)->std::result::Result<server::Auth,Self::Error>{
+            self.auths.fetch_add(1,Ordering::SeqCst);
+            Ok(if user=="demo"&&key.public_key==&self.key{server::Auth::Accept}else{server::Auth::reject()})
+        }
+        async fn channel_open_session(&mut self,_channel:Channel<server::Msg>,reply:server::ChannelOpenHandle,_:&mut server::Session)->std::result::Result<(),Self::Error>{reply.accept().await;Ok(())}
+        async fn pty_request(&mut self,id:ChannelId,_:&str,_:u32,_:u32,_:u32,_:u32,_:&[(Pty,u32)],s:&mut server::Session)->std::result::Result<(),Self::Error>{s.channel_success(id)}
+        async fn shell_request(&mut self,id:ChannelId,s:&mut server::Session)->std::result::Result<(),Self::Error>{s.channel_success(id)}
+        async fn exec_request(&mut self,id:ChannelId,_:&[u8],s:&mut server::Session)->std::result::Result<(),Self::Error>{
+            s.channel_success(id)?;s.data(id,b"demo output\n".to_vec())?;s.exit_status_request(id,0)?;s.eof(id)?;s.close(id)
+        }
+        async fn subsystem_request(&mut self,id:ChannelId,name:&str,s:&mut server::Session)->std::result::Result<(),Self::Error>{
+            if name!="sftp"{return s.channel_failure(id)}
+            self.sftp.insert(id,Vec::new());s.channel_success(id)
+        }
+        async fn channel_eof(&mut self,id:ChannelId,s:&mut server::Session)->std::result::Result<(),Self::Error>{s.close(id)}
+        async fn data(&mut self,id:ChannelId,data:&[u8],s:&mut server::Session)->std::result::Result<(),Self::Error>{
+            if let Some(buf)=self.sftp.get_mut(&id){
+                buf.extend_from_slice(data);
+                while buf.len()>=4{
+                    let n=u32::from_be_bytes(buf[..4].try_into().unwrap()) as usize;
+                    if n==0||n>4096{return Err(russh::Error::Disconnect)}
+                    if buf.len()<4+n{break}
+                    let req=buf[4..4+n].to_vec();buf.drain(..4+n);
+                    let mut response=Vec::new();
+                    match req[0]{
+                        1=>{response.push(2);response.extend_from_slice(&3u32.to_be_bytes());}
+                        16 if req.len()>=5=>{
+                            response.push(104);response.extend_from_slice(&req[1..5]);response.extend_from_slice(&1u32.to_be_bytes());
+                            for name in [b"/test".as_slice(),b"/test".as_slice()]{response.extend_from_slice(&(name.len() as u32).to_be_bytes());response.extend_from_slice(name);}
+                            response.extend_from_slice(&0u32.to_be_bytes());
+                        }
+                        _=>return Err(russh::Error::Disconnect)
+                    }
+                    let mut frame=(response.len() as u32).to_be_bytes().to_vec();frame.extend(response);s.data(id,frame)?;
+                }
+                Ok(())
+            }else{s.data(id,data.to_vec())}
+        }
+    }
+    #[tokio::test]
+    async fn vault_password_key_and_sftp_share_authenticated_transport(){
+        let host_key=PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap();
+        let fingerprint=host_key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let user_key=PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap();
+        let protected=user_key.encrypt(&mut rand::rng(),"test phrase").unwrap().to_openssh(LineEnding::LF).unwrap();
+        let plain=user_key.to_openssh(LineEnding::LF).unwrap();
+        let auths=Arc::new(AtomicUsize::new(0));
+        let mut server=TestServer{key:user_key.public_key().clone(),auths:auths.clone(),sftp:HashMap::new()};
+        let listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+        let port=listener.local_addr().unwrap().port();
+        let cfg=Arc::new(server::Config{keys:vec![host_key],auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
+        let task=tokio::spawn(async move{let _=server.run_on_socket(cfg,&listener).await;});
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("pins.json");
+        let host=Host{id:"native-test".into(),name:"Native test".into(),address:"127.0.0.1".into(),username:"demo".into(),port,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"test".into(),protocol:"ssh".into(),rdp:crate::rdp::RdpOptions::default(),icon:String::new(),tmux:false};
+        let password=||Credential::Password(Zeroizing::new("test-only-password".into()));
+        let initial=Connection::connect(&host,password(),"",path.clone()).await;
+        assert!(matches!(initial,Err(ref e) if e==&format!("{UNKNOWN}{fingerprint}")));
+        assert_eq!(auths.load(Ordering::SeqCst),0);
+        let conn=Connection::connect(&host,password(),&fingerprint,path.clone()).await.unwrap();
+        assert_eq!(auths.load(Ordering::SeqCst),1);
+        let mut terminal=conn.channel().await.unwrap();
+        terminal.request_pty(true,"xterm-256color",80,24,0,0,&[(Pty::ECHO,1)]).await.unwrap();reply(&mut terminal).await.unwrap();
+        terminal.request_shell(true).await.unwrap();reply(&mut terminal).await.unwrap();
+        terminal.data_bytes(b"hello".to_vec()).await.unwrap();
+        let echoed=timeout(Duration::from_secs(3),terminal.wait()).await.unwrap();
+        assert!(matches!(echoed,Some(ChannelMsg::Data{data}) if data==b"hello".as_slice()));
+        let remote=crate::remote::RemoteControl::from_native(host.clone(),conn.clone()).unwrap();
+        let command=remote.exec("test command").await.unwrap();
+        assert_eq!(command.stdout,"demo output\n");assert_eq!(command.code,Some(0));
+        let sftp=remote.sftp().await.unwrap();
+        assert_eq!(sftp.client.fs().canonicalize(".").await.unwrap().to_string_lossy(),"/test");
+        assert_eq!(auths.load(Ordering::SeqCst),1);
+        sftp.finish().await;terminal.close().await.unwrap();conn.disconnect().await;
+        let wrong=Credential::Password(Zeroizing::new("wrong".into()));
+        assert!(Connection::connect(&host,wrong,"",path.clone()).await.is_err());
+        let plain_key=Credential::Key(plain);
+        let conn=Connection::connect(&host,plain_key,"",path.clone()).await.unwrap();conn.disconnect().await;
+        let bad_key=Credential::ProtectedKey(Zeroizing::new(protected.to_string()),Zeroizing::new("wrong".into()));
+        assert!(Connection::connect(&host,bad_key,"",path.clone()).await.is_err());
+        let good_key=Credential::ProtectedKey(protected,Zeroizing::new("test phrase".into()));
+        let conn=Connection::connect(&host,good_key,"",path.clone()).await.unwrap();conn.disconnect().await;
+        // A changed pinned fingerprint can neither be overwritten nor send the password.
+        std::fs::write(&path,serde_json::to_vec(&HashMap::from([(format!("[127.0.0.1]:{port}"),"SHA256:other".to_string())])).unwrap()).unwrap();
+        let count=auths.load(Ordering::SeqCst);
+        let changed=Connection::connect(&host,password(),&fingerprint,path).await;
+        assert!(matches!(changed,Err(ref e) if e.contains("MODIFIÉE")));
+        assert_eq!(auths.load(Ordering::SeqCst),count);
+        task.abort();
+    }
+}

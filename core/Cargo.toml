@@ -1,6 +1,6 @@
 [package]
 name = "origamishell-core"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -27,6 +27,11 @@ x11rb = "0.13"
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-rsa", "key-ecdsa", "key-encryption", "hash-sha1"] }
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Foundation"] }
 winreg = "0.56"
 keyring = { version = "3", features = ["windows-native"] }
+
+[dev-dependencies]
+rand = "0.10"
+russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-rsa", "key-ecdsa", "key-encryption", "hash-sha1"] }
