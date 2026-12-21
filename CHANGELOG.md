@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3-alpha
+- Windows : comptes de mot de passe du coffre utilisables en RDP natif (mstsc). Mot de passe protégé par DPAPI utilisateur dans un profil temporaire, sans argument secret ni modification du Gestionnaire d’identifiants. Le prompt manuel reste disponible ; une politique Windows peut l’imposer.
+- Windows : console SFTP intégrée pour les comptes du coffre, y compris les clés protégées. Navigation locale/distante, transferts, création de dossiers, suppression et renommage sans shell ni écrasement.
+- Fermeture explicite des consoles et détection de perte de connexion SFTP au repos. Fenêtre RDP séparée sous Windows ; pas d’intégration de bureau à l’onglet à ce stade.
+
 ## 0.7.2-alpha
 - Windows : sélection et authentification des comptes SSH du coffre (mot de passe, clé privée et passphrase) via un transport Rust intégré.
 - SFTP graphique, éditeur et supervision réutilisent la même connexion SSH authentifiée, sans redemander les secrets.

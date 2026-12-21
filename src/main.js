@@ -133,7 +133,6 @@ async function loadHostAccounts(selected=''){
   hostAccounts=[];hostAccountsReady=false;select.replaceChildren(new Option(isRdpProfile()?'Mot de passe manuel':'Manuelle / clé locale',''));
   if(selected)select.add(new Option('Compte associé (coffre verrouillé ou indisponible)',selected));
   select.value=selected;unlock.hidden=true;applyHostAccount();
-  if(isWindows&&isRdpProfile()){hint.textContent='RDP Windows : authentification dans la fenêtre native. Le compte déjà associé est conservé.';return;}
   if(!isDesktop){hint.textContent='Le coffre est disponible dans l’application desktop.';return;}
   try{
     const status=await invoke('vault_status');
@@ -310,7 +309,6 @@ function createRdpTab(host){
   card.append(visual,title,status,chips,detail,engineLabel,controls);body.append(card);panel.append(head,body);panelContainer.append(panel);tabs.set(id,tab);return tab;
 }
 async function startRdp(tab,manual=false){
-  if(isWindows)manual=true;
   const run=crypto.randomUUID();tab.runId=run;tab.embeddedRunning=false;tab.state='connecting';tab.status.textContent='Préparation de la connexion…';renderTabs();renderStatus();
   const valid=()=>tabs.has(tab.id)&&tab.runId===run&&!tab.closing;
   let password='';
@@ -321,7 +319,7 @@ async function startRdp(tab,manual=false){
   const embedded=opts.view_mode==='embedded';
   if(embedded){opts.fullscreen=false;opts.multimon=false;tab.detail.textContent='Bureau intégré à l’onglet (expérimental X11/XWayland). Le bouton en haut permet de revenir à une fenêtre séparée.';}else{tab.detail.textContent='Le bureau s’ouvre dans une fenêtre FreeRDP indépendante. Redimensionnez cette fenêtre pour adapter la session.';}
   tab.viewButton.hidden=isWindows;
-  if(isWindows)tab.detail.textContent='Bureau à distance Windows · authentification dans la fenêtre native. Mise à l’échelle de l’affichage.';
+  if(isWindows)tab.detail.textContent='Bureau à distance Windows · '+(host.credential_id?'compte du coffre transmis via le chiffrement Windows.':'saisissez les identifiants dans la fenêtre native.')+' Mise à l’échelle de l’affichage.';
   tab.viewButton.title=embedded?'Ouvrir en fenêtre séparée':'Intégrer à l’onglet';
   host.rdp=opts;refreshRdpFeatures(tab.chips,opts);tab.label=host.name+' · RDP';tab.rdpHeading.replaceChildren(el('span','protocol','RDP'),el('strong','',host.name),el('small','',(opts.domain?opts.domain+' / ':'')+host.username+'@'+host.address+':'+host.port));renderTabs();renderStatus();
   try{
@@ -330,11 +328,11 @@ async function startRdp(tab,manual=false){
     tab.engineLabel.textContent=engine;
     const auth=rdpAuthQueue.catch(()=>{}).then(async()=>{
       if(!valid())return false;
-      if(isWindows)return true;
       if(host.credential_id){
         const status=await invoke('vault_status');
         return status.unlocked||await vaultUI.ensureUnlocked();
       }
+      if(isWindows)return true; // Manual credentials are entered in mstsc itself.
       password=await manualRdpPassword(host);return password!==null;
     });
     rdpAuthQueue=auth.then(()=>{},()=>{});
@@ -358,8 +356,7 @@ term.onData(data=>{if(tab.state!=='running'||!tab.runId)return;const run=tab.run
 term.onResize(({rows,cols})=>{if(tab.runId&&tab.state==='running')invoke('session_resize',{id:tab.runId,rows,cols}).catch(()=>{});});
 term.attachCustomKeyEventHandler(event=>{if(event.ctrlKey&&event.key.toLowerCase()==='k')return false;if(event.type==='keydown'&&event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'){const q=prompt('Rechercher dans le terminal');if(q)search.findNext(q);return false;}return true;});
 tab.observer=new ResizeObserver(()=>fit(tab));tab.observer.observe(terminal);return tab;}
-async function start(tab,manual=false,automatic=false){if(isWindows&&tab.mode==='sftp')manual=true;tab.manualAuth=manual;if(tab.mode==='rdp')return startRdp(tab,manual);if(!isDesktop){tab.state='error';tab.term.writeln('\x1b[33mMode aperçu : lancez OrigamiShell via Tauri pour ouvrir un vrai terminal.\x1b[0m');renderTabs();renderStatus();return;}const run=crypto.randomUUID();tab.runId=run;tab.tail='';tab.decoder=new TextDecoder();tab.state='connecting';renderTabs();renderStatus();fit(tab);const output=new Channel();output.onmessage=event=>{if(tab.runId!==run||!tabs.has(tab.id))return;if(event.type==='data'){const bytes=bytesFromBase64(event.base64);tab.tail=(tab.tail+tab.decoder.decode(bytes,{stream:true})).slice(-8192);tab.term.write(bytes,()=>tab.color.schedule());}else if(event.type==='error'){tab.tail=(tab.tail+String(event.message)).slice(-8192);tab.term.writeln('\r\n[OrigamiShell] '+String(event.message).replace(/[\x00-\x1f\x7f]/g,''));}else if(event.type==='exit'){tab.state='closed';tab.term.writeln('\r\n\x1b[90m[Session terminée · code '+(event.code??'?')+']\x1b[0m');renderTabs();renderStatus();if(!tab.closing&&!tab.restarting&&config.auto_reconnect&&tab.mode==='ssh'&&transportLost(event.code,tab.tail)&&tab.retries<3){const delay=2000*2**tab.retries++;tab.state='reconnecting';tab.term.writeln('\r\n[OrigamiShell] Reconnexion dans '+delay/1000+' s (tentative '+tab.retries+'/3). Aucune commande ne sera rejouée.');renderTabs();renderStatus();tab.reconnectTimer=setTimeout(()=>{tab.reconnectTimer=null;if(tabs.has(tab.id)&&config.auto_reconnect&&tab.runId===run){tab.queue=Promise.resolve();start(tab,manual,true);}else if(tabs.has(tab.id)){tab.state='closed';renderTabs();renderStatus();}},delay);}}};try{
-if(isWindows&&tab.mode==='sftp')tab.term.writeln("[OrigamiShell] SFTP en console : authentification manuelle. Pour les comptes du coffre, utilisez le gestionnaire de fichiers depuis la session SSH.");
+async function start(tab,manual=false,automatic=false){tab.manualAuth=manual;if(tab.mode==='rdp')return startRdp(tab,manual);if(!isDesktop){tab.state='error';tab.term.writeln('\x1b[33mMode aperçu : lancez OrigamiShell via Tauri pour ouvrir un vrai terminal.\x1b[0m');renderTabs();renderStatus();return;}const run=crypto.randomUUID();tab.runId=run;tab.tail='';tab.decoder=new TextDecoder();tab.state='connecting';renderTabs();renderStatus();fit(tab);const output=new Channel();output.onmessage=event=>{if(tab.runId!==run||!tabs.has(tab.id))return;if(event.type==='data'){const bytes=bytesFromBase64(event.base64);tab.tail=(tab.tail+tab.decoder.decode(bytes,{stream:true})).slice(-8192);tab.term.write(bytes,()=>tab.color.schedule());}else if(event.type==='error'){tab.tail=(tab.tail+String(event.message)).slice(-8192);tab.term.writeln('\r\n[OrigamiShell] '+String(event.message).replace(/[\x00-\x1f\x7f]/g,''));}else if(event.type==='exit'){tab.state='closed';tab.term.writeln('\r\n\x1b[90m[Session terminée · code '+(event.code??'?')+']\x1b[0m');renderTabs();renderStatus();if(!tab.closing&&!tab.restarting&&config.auto_reconnect&&tab.mode==='ssh'&&transportLost(event.code,tab.tail)&&tab.retries<3){const delay=2000*2**tab.retries++;tab.state='reconnecting';tab.term.writeln('\r\n[OrigamiShell] Reconnexion dans '+delay/1000+' s (tentative '+tab.retries+'/3). Aucune commande ne sera rejouée.');renderTabs();renderStatus();tab.reconnectTimer=setTimeout(()=>{tab.reconnectTimer=null;if(tabs.has(tab.id)&&config.auto_reconnect&&tab.runId===run){tab.queue=Promise.resolve();start(tab,manual,true);}else if(tabs.has(tab.id)){tab.state='closed';renderTabs();renderStatus();}},delay);}}};try{
 if(tab.host?.credential_id&&!manual){
   const status=await invoke('vault_status');
   if(!status.unlocked&&(automatic||!await vaultUI.ensureUnlocked()))throw new Error('Coffre verrouillé. Cliquez sur Reconnecter pour le déverrouiller.');

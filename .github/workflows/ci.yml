@@ -117,4 +117,4 @@ jobs:
           sha256sum -- "${deb[0]}" "${appimage[0]}" "${windows[0]}" > SHA256SUMS.txt
           gh release create "$tag" "${deb[0]}" "${appimage[0]}" "${windows[0]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "OrigamiShell $tag" --notes "Préversion Linux et Windows x86_64. Windows alpha : installateur non signé, coffre SSH intégré, RDP externe. Utilisez une machine de recette. Les sommes SHA-256 ne sont pas une signature."
+            --title "OrigamiShell $tag" --notes "Préversion Linux et Windows x86_64. Windows alpha : installateur non signé, coffre SSH/SFTP/RDP intégré, RDP externe. Utilisez une machine de recette. Les sommes SHA-256 ne sont pas une signature."

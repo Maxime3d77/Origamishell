@@ -5,7 +5,8 @@ use crate::{auth::Credential, Host, Result, SessionRequest, TerminalEvent, err};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use russh::{client, Channel, ChannelMsg, Disconnect, keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate}};
 use std::{collections::HashMap, io::Write, path::{Path,PathBuf}, sync::{Arc,Mutex,OnceLock}, time::Duration};
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{sync::{mpsc,watch}, time::timeout};
+#[path="sftp_console.rs"] mod sftp_console;
 
 const CONNECT_TIMEOUT:Duration=Duration::from_secs(30);
 const CHANNEL_TIMEOUT:Duration=Duration::from_secs(15);
@@ -141,7 +142,8 @@ async fn reply(ch:&mut NativeChannel)->Result<()>{
 }
 
 enum Control{Write(String),Resize(u16,u16)}
-struct Session{conn:Arc<Connection>,input:mpsc::Sender<Control>,host:Host}
+struct Session{conn:Arc<Connection>,input:mpsc::Sender<Control>,host:Host,stop:watch::Sender<bool>}
+enum Transport{Shell(NativeChannel),Sftp(sftp_console::Console)}
 #[derive(Clone,Default)]
 pub(crate) struct NativeSessions{sessions:Arc<Mutex<HashMap<String,Arc<Session>>>>}
 impl NativeSessions{
@@ -151,11 +153,14 @@ impl NativeSessions{
         if req.id.is_empty()||req.id.len()>100||self.contains(&req.id)?{return Err("Session invalide ou déjà ouverte".into())}
         let host=req.host.clone().ok_or("Profil SSH requis")?;host.validate()?;
         if host.protocol!="ssh"{return Err("Profil SSH requis".into())}
-        if !matches!(req.mode,crate::Mode::Ssh){return Err("Ouvrez une session SSH puis le gestionnaire SFTP graphique. Le mode SFTP console reste disponible en connexion manuelle.".into())}
+        if !matches!(req.mode,crate::Mode::Ssh|crate::Mode::Sftp){return Err("Mode SSH ou SFTP requis".into())}
         let pin_path=crate::platform::home().ok_or("Dossier personnel indisponible")?.join(".ssh").join("origamishell-hostkeys.json");
         let (conn,channel)=runtime()?.block_on(async{
             let conn=Connection::connect(&host,credential,&req.trusted_fingerprint,pin_path).await?;
             let result=async{
+                if matches!(req.mode,crate::Mode::Sftp){
+                    return Ok(Transport::Sftp(sftp_console::Console::open(conn.clone(),host.clone()).await?))
+                }
                 let mut ch=conn.channel().await?;
                 let dims=crate::dimensions(req.rows,req.cols);
                 ch.request_pty(true,"xterm-256color",u32::from(dims.cols),u32::from(dims.rows),0,0,&[(russh::Pty::ECHO,1)]).await.map_err(err)?;
@@ -163,12 +168,13 @@ impl NativeSessions{
                 if host.tmux{ch.exec(true,crate::tmux_command(&host.id).into_bytes()).await.map_err(err)?;}
                 else{ch.request_shell(true).await.map_err(err)?;}
                 reply(&mut ch).await?;
-                Ok::<_,String>(ch)
+                Ok::<_,String>(Transport::Shell(ch))
             }.await;
             match result{Ok(ch)=>Ok((conn,ch)),Err(e)=>{conn.disconnect().await;Err(e)}}
         })?;
         let (input,rx)=mpsc::channel(128);
-        let session=Arc::new(Session{conn,input,host});
+        let (stop,mut stopped)=watch::channel(false);
+        let session=Arc::new(Session{conn,input,host,stop});
         {
             let mut map=self.sessions.lock().map_err(err)?;
             if map.contains_key(&req.id){let c=session.conn.clone();runtime()?.spawn(async move{c.disconnect().await;});return Err("Session déjà ouverte".into())}
@@ -177,7 +183,13 @@ impl NativeSessions{
         let map=self.sessions.clone();let id=req.id;
         runtime()?.spawn(async move{
             let mut sink=sink;
-            let code=terminal(channel,rx,&mut sink).await;
+            let code=tokio::select!{
+                _=stopped.changed()=>Ok(Some(0)),
+                result=async{match channel{
+                    Transport::Shell(ch)=>terminal(ch,rx,&mut sink).await,
+                    Transport::Sftp(console)=>console.run(rx,&mut sink).await
+                }}=>result,
+            };
             session.conn.disconnect().await;
             if let Ok(mut m)=map.lock(){if m.get(&id).is_some_and(|s|Arc::ptr_eq(s,&session)){m.remove(&id);}}
             match code{
@@ -198,7 +210,7 @@ impl NativeSessions{
         let s=self.get(id)?;Ok(Arc::new(crate::remote::RemoteControl::from_native(s.host.clone(),s.conn.clone())?))
     }
     pub(crate) fn close(&self,id:&str)->Result<()>{
-        if let Some(s)=self.sessions.lock().map_err(err)?.remove(id){runtime()?.spawn(async move{s.conn.disconnect().await;});}
+        if let Some(s)=self.sessions.lock().map_err(err)?.remove(id){let _=s.stop.send(true);}
         Ok(())
     }
     pub(crate) fn close_all(&self){
@@ -332,7 +344,18 @@ mod transport_tests{
         let sftp=remote.sftp().await.unwrap();
         assert_eq!(sftp.client.fs().canonicalize(".").await.unwrap().to_string_lossy(),"/test");
         assert_eq!(auths.load(Ordering::SeqCst),1);
-        sftp.finish().await;terminal.close().await.unwrap();conn.disconnect().await;
+        sftp.finish().await;
+        // The console uses a separate SFTP subsystem, never a remote shell or new authentication.
+        let console=sftp_console::Console::open(conn.clone(),host.clone()).await.unwrap();
+        let (tx,rx)=mpsc::channel(4);
+        tx.send(Control::Write("pwd\rlpwd\rhelp\rexit\r".into())).await.unwrap();
+        let output=Arc::new(Mutex::new(Vec::new()));let events=output.clone();
+        let mut sink=move|event|if let TerminalEvent::Data{base64}=event{events.lock().unwrap().extend(STANDARD.decode(base64).unwrap());};
+        assert_eq!(console.run(rx,&mut sink).await.unwrap(),Some(0));
+        let display=String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert!(display.contains("/test\r\n"));assert!(display.contains("Commandes : help"));
+        assert_eq!(auths.load(Ordering::SeqCst),1);
+        terminal.close().await.unwrap();conn.disconnect().await;
         let wrong=Credential::Password(Zeroizing::new("wrong".into()));
         assert!(Connection::connect(&host,wrong,"",path.clone()).await.is_err());
         let plain_key=Credential::Key(plain);

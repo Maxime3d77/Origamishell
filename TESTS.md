@@ -142,3 +142,9 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 ## 0.7.2-alpha / coffre sous Windows
 - Le transport natif est compilé et testé sur Linux et Windows par les tests Rust. Le serveur SSH de recette vérifie refus de clé hôte inconnue/modifiée, mot de passe, clé claire et clé protégée, PTY, exécution de commande et ouverture d’un canal SFTP sans réauthentification.
 - Recette Windows : associer un compte du coffre à un profil SSH, vérifier l’empreinte initiale, ouvrir deux onglets puis transférer un fichier dans le gestionnaire SFTP et éditer un fichier de recette. Tester aussi mot de passe incorrect, passphrase, fermeture et reconnexion.
+
+
+## 0.7.3-alpha / coffre RDP et console SFTP
+- Test Windows : chiffrer un mot de passe Unicode par DPAPI et vérifier son déchiffrement sur le même compte ; le profil RDP doit contenir seulement le blob chiffré et respecter le choix manuel/automatique et la politique de certificat.
+- Sur Windows 10/11, associer un compte de type mot de passe, connecter à un serveur de recette, vérifier domaine, certificat et politique de saisie ; essayer le bouton Mot de passe manuel. Vérifier la suppression du fichier temporaire à la fermeture normale. Un arrêt brutal peut laisser un profil chiffré lié au compte Windows.
+- Tester la console SFTP avec un compte du coffre et un serveur SSH de recette : pwd, ls, cd, lpwd, lcd, put/get vers des destinations inexistantes, mkdir, rm, rename et exit, fermeture pendant le transfert (vérifier les fichiers partiels). Pas d’écrasement. Le test Rust du serveur SSH embarqué vérifie aussi la console pwd/help/exit et le parser de chemins Windows.

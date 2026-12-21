@@ -1,4 +1,4 @@
-//! Native Windows RDP. Credentials are entered in the Windows client, never on a command line.
+//! Native Windows RDP. Vault passwords are protected by user-scoped DPAPI before handing off to mstsc.
 use crate::{Host,Result,err,rdp_embed::Viewport};
 use serde::Serialize;
 use std::{collections::HashMap,process::{Child,Command},sync::{Arc,Mutex},io::Write,time::Duration};
@@ -12,21 +12,48 @@ pub enum RdpEvent{Exit{code:Option<i32>,diagnostic:Option<String>}}
 type Handle=Arc<Mutex<Child>>;
 #[derive(Default,Clone)]
 pub struct RdpSessions{children:Arc<Mutex<HashMap<String,Handle>>>}
-fn profile(h:&Host)->Result<String>{
+fn profile(h:&Host,encrypted:Option<&str>)->Result<String>{
     h.validate()?;
     if h.protocol!="rdp"{return Err("Profil RDP requis".into())}
     let o=&h.rdp;
     if !o.share_folder.is_empty(){return Err("Le partage de dossier RDP n’est pas encore pris en charge sous Windows. Videz ce champ.".into())}
     if o.security=="tls"{return Err("Sous Windows, choisissez NLA ou Automatique.".into())}
     let address=if h.address.contains(':'){format!("[{}]",h.address)}else{h.address.clone()};
-    let user=if o.domain.is_empty(){h.username.clone()}else{format!(r"{}\{}",o.domain,h.username)};
+    let user=if o.domain.is_empty()||h.username.contains(['\\','@']){h.username.clone()}else{format!(r"{}\{}",o.domain,h.username)};
     if user.chars().any(|c|c.is_control()){return Err("Utilisateur RDP invalide".into())}
-    Ok(format!("full address:s:{address}:{}\r\nusername:s:{user}\r\nscreen mode id:i:{}\r\ndesktopwidth:i:{}\r\ndesktopheight:i:{}\r\nredirectclipboard:i:{}\r\naudiomode:i:{}\r\naudiocapturemode:i:{}\r\nuse multimon:i:{}\r\nauthentication level:i:{}\r\nenablecredsspsupport:i:1\r\nprompt for credentials:i:1\r\nredirectprinters:i:0\r\ndrivestoredirect:s:\r\nredirectcomports:i:0\r\nredirectsmartcards:i:0\r\nautoreconnection enabled:i:{}\r\nsmart sizing:i:{}\r\n",
-        h.port,if o.fullscreen||o.multimon{2}else{1},o.width,o.height,o.clipboard as u8,if o.audio{0}else{2},o.microphone as u8,o.multimon as u8,match o.certificate.as_str(){"ignore"=>0,"tofu"=>2,_=>1},o.auto_reconnect as u8,(o.smart_sizing||o.dynamic_resolution) as u8))
+    let mut profile=format!("full address:s:{address}:{}\r\nusername:s:{user}\r\nscreen mode id:i:{}\r\ndesktopwidth:i:{}\r\ndesktopheight:i:{}\r\nredirectclipboard:i:{}\r\naudiomode:i:{}\r\naudiocapturemode:i:{}\r\nuse multimon:i:{}\r\nauthentication level:i:{}\r\nenablecredsspsupport:i:1\r\nprompt for credentials:i:{}\r\nredirectprinters:i:0\r\ndrivestoredirect:s:\r\nredirectcomports:i:0\r\nredirectsmartcards:i:0\r\nautoreconnection enabled:i:{}\r\nsmart sizing:i:{}\r\n",
+        h.port,if o.fullscreen||o.multimon{2}else{1},o.width,o.height,o.clipboard as u8,if o.audio{0}else{2},o.microphone as u8,o.multimon as u8,match o.certificate.as_str(){"ignore"=>0,"tofu"=>2,_=>1},encrypted.is_none() as u8,o.auto_reconnect as u8,(o.smart_sizing||o.dynamic_resolution) as u8);
+    if let Some(hex)=encrypted{profile.push_str("password 51:b:");profile.push_str(hex);profile.push_str("\r\n");}
+    Ok(profile)
+}
+fn encrypt_password(password:&str)->Result<Zeroizing<String>>{
+    use windows_sys::Win32::{Foundation::LocalFree,Security::Cryptography::{CryptProtectData,CRYPT_INTEGER_BLOB,CRYPTPROTECT_UI_FORBIDDEN}};
+    use std::{fmt::Write as _,ptr};
+    if password.len()>16*1024 || password.contains('\0'){return Err("Mot de passe RDP invalide".into())}
+    let mut plain=Zeroizing::new(password.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+    let input=CRYPT_INTEGER_BLOB{cbData:plain.len() as u32,pbData:plain.as_mut_ptr()};
+    let mut output=CRYPT_INTEGER_BLOB{cbData:0,pbData:ptr::null_mut()};
+    // DPAPI is scoped to the logged-in user (never CRYPTPROTECT_LOCAL_MACHINE).
+    let ok=unsafe{CryptProtectData(&input,ptr::null(),ptr::null(),ptr::null(),ptr::null(),CRYPTPROTECT_UI_FORBIDDEN,&mut output)};
+    drop(plain);
+    if ok==0{return Err(format!("Chiffrement Windows du mot de passe impossible : {}",std::io::Error::last_os_error()))}
+    if output.pbData.is_null(){return Err("Chiffrement Windows : résultat vide".into())}
+    let mut hex=Zeroizing::new(String::new());
+    unsafe{
+        for b in std::slice::from_raw_parts(output.pbData,output.cbData as usize){let _=write!(hex,"{b:02X}");}
+        LocalFree(output.pbData.cast());
+    }
+    Ok(hex)
 }
 impl RdpSessions{
-    pub fn open(&self,id:String,host:Host,_password:Zeroizing<String>,_viewport:Option<Viewport>,output:impl Fn(RdpEvent)+Send+'static)->Result<()>{
-        let text=profile(&host)?;
+    pub fn open(&self,id:String,host:Host,password:Zeroizing<String>,_viewport:Option<Viewport>,output:impl Fn(RdpEvent)+Send+'static)->Result<()>{
+        host.validate()?;
+        let encrypted=if host.credential_id.is_empty(){None}else{
+            if password.is_empty(){return Err("Mot de passe RDP vide dans le coffre".into())}
+            Some(encrypt_password(&password)?)
+        };
+        drop(password);
+        let text=profile(&host,encrypted.as_deref().map(|s|s.as_str()))?;
         let exe=crate::platform::system32().join("mstsc.exe");
         if !exe.is_file(){return Err("Client Bureau à distance Windows introuvable".into())}
         let mut map=self.children.lock().map_err(err)?;
@@ -36,7 +63,7 @@ impl RdpSessions{
         let mut file=crate::platform::private_open(&path).map_err(err)?;
         file.write_all(&[0xff,0xfe]).map_err(err)?;
         for c in text.encode_utf16(){file.write_all(&c.to_le_bytes()).map_err(err)?} file.sync_all().map_err(err)?;drop(file);
-        let mut cmd=Command::new(exe);cmd.arg(&path).arg("/prompt");if host.rdp.admin_session{cmd.arg("/admin");}
+        let mut cmd=Command::new(exe);cmd.arg(&path);if encrypted.is_none(){cmd.arg("/prompt");}if host.rdp.admin_session{cmd.arg("/admin");}
         let child=Arc::new(Mutex::new(cmd.spawn().map_err(err)?));map.insert(id.clone(),child.clone());drop(map);
         let children=self.children.clone();
         std::thread::spawn(move||{let _dir=dir;let code=loop{let status=child.lock().ok().and_then(|mut c|c.try_wait().ok());match status{Some(Some(s))=>break s.code(),None=>break None,_=>std::thread::sleep(Duration::from_millis(250))}};if let Ok(mut m)=children.lock(){if m.get(&id).is_some_and(|c|Arc::ptr_eq(c,&child)){m.remove(&id);}}
@@ -47,4 +74,35 @@ impl RdpSessions{
     pub fn close(&self,id:&str)->Result<()>{if let Some(c)=self.children.lock().map_err(err)?.remove(id){let mut c=c.lock().map_err(err)?;let _=c.kill();}Ok(())}
     pub fn close_all(&self){if let Ok(mut m)=self.children.lock(){for (_,c) in m.drain(){if let Ok(mut c)=c.lock(){let _=c.kill();}}}}
     pub fn is_empty(&self)->Result<bool>{Ok(self.children.lock().map_err(err)?.is_empty())}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn encrypted_profile_and_manual_profile(){
+        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),icon:String::new(),tmux:false};
+        h.rdp.domain="EXAMPLE".into();
+        let secret="tést-密碼-🔑";
+        let encrypted=encrypt_password(secret).unwrap();
+        assert!(encrypted.len()>secret.len()*2);
+        let text=profile(&h,Some(&encrypted)).unwrap();
+        assert!(text.contains("username:s:EXAMPLE\\alice\r\n"));
+        assert!(text.contains("prompt for credentials:i:0\r\n"));
+        assert!(text.contains("authentication level:i:1\r\n"));
+        assert!(!text.contains(secret));
+        assert!(text.contains("password 51:b:"));
+        let manual=profile(&h,None).unwrap();
+        assert!(manual.contains("prompt for credentials:i:1\r\n"));
+        assert!(!manual.contains("password 51:b:"));
+        // Test actual DPAPI round trip including UTF-16LE Unicode.
+        use windows_sys::Win32::{Foundation::LocalFree,Security::Cryptography::{CryptUnprotectData,CRYPT_INTEGER_BLOB,CRYPTPROTECT_UI_FORBIDDEN}};
+        let mut blob=encrypted.as_bytes().chunks_exact(2).map(|p|u8::from_str_radix(std::str::from_utf8(p).unwrap(),16).unwrap()).collect::<Vec<_>>();
+        let input=CRYPT_INTEGER_BLOB{cbData:blob.len() as u32,pbData:blob.as_mut_ptr()};
+        let mut recovered=CRYPT_INTEGER_BLOB{cbData:0,pbData:std::ptr::null_mut()};
+        let ok=unsafe{CryptUnprotectData(&input,std::ptr::null_mut(),std::ptr::null(),std::ptr::null(),std::ptr::null(),CRYPTPROTECT_UI_FORBIDDEN,&mut recovered)};
+        assert_ne!(ok,0);
+        let bytes=unsafe{let bytes=Zeroizing::new(std::slice::from_raw_parts(recovered.pbData,recovered.cbData as usize).to_vec()); std::slice::from_raw_parts_mut(recovered.pbData,recovered.cbData as usize).fill(0); LocalFree(recovered.pbData.cast());bytes};
+        assert_eq!(&*bytes,&secret.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+    }
 }

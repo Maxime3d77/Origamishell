@@ -45,7 +45,7 @@ async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: 
         host.validate()?;
         if host.protocol != "rdp" { return Err("Profil RDP requis".into()); }
         let manual = rdp::manual_password(password);
-        let secret = if cfg!(windows)||host.credential_id.is_empty() { manual } else {
+        let secret = if host.credential_id.is_empty() { manual } else {
             vault.lock().map_err(|e| e.to_string())?.rdp_password(&host.credential_id, &host.username)?
         };
         sessions.open(id, host, secret, viewport, move |event| { let _ = output.send(event); })
