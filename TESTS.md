@@ -155,3 +155,11 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - OpenSSH : vérifier que le mode obligatoire n’accepte que les échanges hybrides ; ancien client sans algorithme compatible refusé. Badge de politique distinct du résultat natif.
 - Nextcloud : vérifier refus curl Schannel/OpenSSL antérieur à 3.5, puis WebDAV réel sur serveur TLS 1.3 X25519MLKEM768. Tester sauvegarde, liste, restauration et rotation. SSO non contrôlable refusé en mode obligatoire.
 - RDP : profil obligatoire refusé ; Windows mstsc conventionnel, tester résolution dynamique, paramètres réseau et multi-écrans sur une machine réelle.
+
+## 0.7.5-alpha — recette
+- [ ] Installation DEB via apt sur Debian/Ubuntu/Mint : dépendances résolues, lancement sans compiler.
+- [ ] AppImage + script autonome + SHA256SUMS : vérifier l’installation utilisateur sur Debian/Mint/Arch/Fedora, refuser une somme erronée, vérifier raccourci et logo.
+- [ ] Windows vierge : WebView2, proposer OpenSSH si absent, accepter/refuser l’UAC, vérifier que les sessions coffre fonctionnent sans OpenSSH. Actualiser le diagnostic après installation.
+- [ ] RDP Windows : pas de redirection par défaut ; tester un lecteur dédié D, confirmation à chaque connexion ; vérifier partage selon politique du serveur, refuser wildcard/lettres dupliquées.
+- [ ] SFTP : Parcourir vers un autre lecteur et transférer dans les deux sens.
+- Tests automatiques : validation des lettres de lecteur côté Rust/JS, profil .rdp Windows, absence de partage par défaut. Les tests de recette système restent à réaliser.

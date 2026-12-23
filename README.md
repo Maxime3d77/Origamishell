@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.7.4-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
+<p align="center">v0.7.5-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
 
 Gestionnaire SSH/SFTP/RDP et terminal local open source, pour Linux et Windows (alpha).
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -28,10 +28,10 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600 sous Linux ou protégé par les ACL du profil utilisateur Windows. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
 
 ## Windows 10/11 x64 — première alpha
-- L’installateur Windows `OrigamiShell_0.7.4_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
+- L’installateur Windows `OrigamiShell_0.7.5_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
 - Terminal local PowerShell via ConPTY ; les connexions SSH/SFTP manuelles utilisent le **Client OpenSSH** de Windows (fonctionnalité facultative). Les comptes du coffre utilisent le moteur SSH/SFTP intégré. Onglets, duplication, snippets, thèmes et tmux distant restent accessibles.
 - Coffre chiffré, trousseau Gestionnaire d’identifiants Windows et sauvegardes Nextcloud/dossier. Les chemins locaux doivent être adaptés à la machine. Pour un compte du coffre, le moteur SSH intégré prend en charge les mots de passe, clés privées et passphrases sans les écrire sur disque ni les transmettre en arguments. Le terminal, le SFTP graphique, l’éditeur distant et la supervision partagent la connexion authentifiée. À la première connexion, comparer l’empreinte SHA-256 affichée à celle communiquée par l’administrateur ; une empreinte modifiée est refusée. Les empreintes de ce moteur sont enregistrées dans `%USERPROFILE%/.ssh/origamishell-hostkeys.json`, indépendamment d’OpenSSH. Le mode manuel OpenSSH reste disponible. La console SFTP native propose help, pwd, ls, cd, lpwd, lls, lcd, get, put, mkdir, lmkdir, rm, rename, exit ; chemins avec espaces entre guillemets, get/put avec source et destination explicites, transferts récursifs sans écrasement. Pas de glob, de shell ou de complétion ; fermer la session interrompt un transfert (vérifier les fichiers éventuellement partiels).
-- RDP via `mstsc.exe`, fenêtre native séparée, presse-papiers, audio, multimoniteur, mise à l’échelle. Le compte de type mot de passe peut être sélectionné dans le coffre : le mot de passe est chiffré par DPAPI (utilisateur courant) dans un profil .rdp temporaire supprimé à la fermeture normale ; aucun mot de passe en clair dans les arguments ou le fichier. Windows peut imposer une saisie interactive selon sa politique. Le bouton Mot de passe manuel force une nouvelle saisie dans mstsc. Pas d’intégration RDP à l’onglet ni partage ciblé d’un dossier ; les réglages FreeRDP spécifiques ne sont pas tous transposables. Le mode certificat « première confiance » correspond à la confirmation Windows, pas à l’épinglage FreeRDP.
+- RDP via `mstsc.exe`, fenêtre native séparée, presse-papiers, audio, multimoniteur, mise à l’échelle. Le compte de type mot de passe peut être sélectionné dans le coffre : le mot de passe est chiffré par DPAPI (utilisateur courant) dans un profil .rdp temporaire supprimé à la fermeture normale ; aucun mot de passe en clair dans les arguments ou le fichier. Windows peut imposer une saisie interactive selon sa politique. Le bouton Mot de passe manuel force une nouvelle saisie dans mstsc. Pas d’intégration RDP à l’onglet ni partage ciblé d’un dossier ; partage explicite de lecteurs disponible depuis 0.7.5 ; les réglages FreeRDP spécifiques ne sont pas tous transposables. Le mode certificat « première confiance » correspond à la confirmation Windows, pas à l’épinglage FreeRDP.
 - Mise à jour : sélection du nouvel installateur EXE, contrôle de taille et SHA-256 par GitHub, lancement de l’installateur après fermeture des sessions. Aucun changement du format Linux.
 
 ## Nouveautés 0.6.1-alpha — duplication des sessions SSH
@@ -202,6 +202,17 @@ Dans l'application, ouvrez le bouton **Coffre-fort**, créez votre phrase secrè
 
 **Attention :** l'insertion d'un mot de passe ne reconnaît pas automatiquement les invites. Vérifiez le serveur et son invite avant de l'utiliser, pour éviter d'afficher le secret dans le terminal. Cette fonction ne valide pas la commande. L'association automatique des clés protégées par phrase secrète est prévue ultérieurement. Les secrets révélés ou saisis peuvent transiter brièvement dans la mémoire de l'interface ; le coffre n'a pas encore fait l'objet d'un audit de sécurité. Utilisez des secrets de test jusqu'à validation complète.
 
+## Installation et dépendances (0.7.5)
+
+Téléchargez les fichiers depuis [Releases](https://github.com/Maxime3d77/Origamishell/releases). Aucun compilateur requis.
+
+- **Debian / Ubuntu / Mint** : `sudo apt install ./OrigamiShell_0.7.5_amd64.deb` (adaptez le nom exact). APT résout les dépendances du DEB.
+- **AppImage (Debian, Ubuntu, Mint, Arch et Fedora)** : placez `install-origamishell-linux.sh`, l’AppImage, `SHA256SUMS.txt` et éventuellement `origamishell.png` dans le même dossier. Lancez `bash install-origamishell-linux.sh ./OrigamiShell_0.7.5_amd64.AppImage SHA256SUMS.txt` (adaptez le nom). Le script vérifie la somme, demande les droits seulement pour les paquets système du dépôt de la distribution, puis installe l’application dans le compte courant. Ne lancez pas le script AppImage sous sudo. Les sommes ne remplacent pas une signature.
+- **Windows x64** : lancez le setup NSIS. WebView2 est téléchargé si nécessaire ; si OpenSSH Client manque, le setup propose son installation via Windows Update et UAC. Le moteur SSH avec coffre n’en dépend pas. Une mise à jour silencieuse ne déclenche pas cette demande. Dans **Préférences → Dépendances**, actualisez la détection et lancez l’installation OpenSSH si nécessaire. Sur un poste administré, la politique Windows peut bloquer cette installation.
+- **Dépendances** : contrôle des outils effectivement utilisés par OrigamiShell. Un service de trousseau Linux (GNOME Keyring ou équivalent Secret Service) doit être actif pour le souvenir du coffre ; le script ne remplace pas le trousseau existant. `tmux` doit être installé côté serveur distant si cette option est activée.
+
+RDP Windows : le partage de lecteurs (ex. `D,E`) est désactivé par défaut et demande une confirmation à chaque connexion. Il rend le lecteur entier accessible au poste distant, pas un dossier précis. Les politiques Windows et serveur peuvent refuser la redirection. Le RDP reste en fenêtre séparée. Le bouton **Parcourir…** dans le panneau local SFTP ouvre le sélecteur natif de dossier (lecteurs, clés USB, chemins disponibles).
+
 ## Compiler sur Debian 12/13, Ubuntu 22.04/24.04 ou Mint compatible
 
 Installer d'abord les dépendances système (nécessite root une fois seulement) :
@@ -220,7 +231,7 @@ cd origamishell
 ~/.local/bin/origamishell
 ```
 
-Le script installe un binaire compilé pour la distribution locale dans `~/.local/bin` et crée une entrée de menu. Aucune élévation de privilèges pour l'installation utilisateur.
+Le script installe un binaire compilé pour la distribution locale dans `~/.local/bin` et crée une entrée de menu. Le script demande les droits administrateur pour les dépendances système uniquement ; l’application reste installée dans le compte courant.
 
 Pour produire les autres formats :
 
@@ -230,7 +241,7 @@ Pour produire les autres formats :
 ./scripts/build.sh rpm
 ```
 
-Les paquets sont dans `src-tauri/target/release/bundle/`. L'AppImage doit être compilée sur une distribution suffisamment ancienne pour les cibles visées ; elle dépend aussi de certains composants du système (FUSE si nécessaire, OpenSSH). Installer une AppImage locale sans root :
+Les paquets sont dans `src-tauri/target/release/bundle/`. L'AppImage doit être compilée sur une distribution suffisamment ancienne pour les cibles visées ; elle dépend aussi de certains composants du système (FUSE si nécessaire, OpenSSH). Installer une AppImage locale (droits administrateur uniquement pour les dépendances) :
 
 ```bash
 ./scripts/install-user.sh /chemin/vers/OrigamiShell.AppImage

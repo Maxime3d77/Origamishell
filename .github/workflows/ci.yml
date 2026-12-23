@@ -106,6 +106,17 @@ jobs:
             echo "$tag existe déjà : aucune publication ni substitution."
             exit 0
           fi
+          # Publish one self-contained Linux installer; no remote script execution.
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          script = Path("scripts/install-linux.sh").read_text()
+          deps = Path("scripts/install-dependencies.sh").read_text()
+          block = script.split("# BEGIN_DEPENDENCIES")[1].split("# END_DEPENDENCIES")[0]
+          script = script.replace(block, "\n(\n" + deps + "\n)\n")
+          Path("packages/install-origamishell-linux.sh").write_text(script)
+          PYTHON
+          cp src-tauri/icons/128x128.png packages/origamishell.png
+          bash -n packages/install-origamishell-linux.sh
           cd packages
           shopt -s nullglob
           deb=( *.deb )
@@ -114,7 +125,7 @@ jobs:
           [[ ${#deb[@]} -eq 1 && ${#appimage[@]} -eq 1 && ${#windows[@]} -eq 1 ]]
           [[ "${windows[0]}" == "OrigamiShell_${version}_x64-setup.exe" ]] || mv -- "${windows[0]}" "OrigamiShell_${version}_x64-setup.exe"
           windows=( "OrigamiShell_${version}_x64-setup.exe" )
-          sha256sum -- "${deb[0]}" "${appimage[0]}" "${windows[0]}" > SHA256SUMS.txt
-          gh release create "$tag" "${deb[0]}" "${appimage[0]}" "${windows[0]}" SHA256SUMS.txt \
+          sha256sum -- "${deb[0]}" "${appimage[0]}" "${windows[0]}" install-origamishell-linux.sh origamishell.png > SHA256SUMS.txt
+          gh release create "$tag" "${deb[0]}" "${appimage[0]}" "${windows[0]}" install-origamishell-linux.sh origamishell.png SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "OrigamiShell $tag" --notes "Préversion Linux et Windows x86_64. Windows alpha : installateur non signé, coffre SSH/SFTP/RDP intégré, politiques hybrides SSH et WebDAV, RDP externe. Utilisez une machine de recette. Les sommes SHA-256 ne sont pas une signature."

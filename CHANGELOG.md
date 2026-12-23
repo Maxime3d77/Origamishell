@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.5-alpha
+- Linux : installateur autonome de release pour DEB et AppImage, installation des dépendances via APT, Pacman ou DNF, raccourci utilisateur et contrôle SHA-256 facultatif. Dépendances RPM complétées.
+- Windows : WebView2 installé via le bootstrapper ; proposition OpenSSH Client (optionnelle, UAC), réinstallation depuis Préférences → Dépendances. Diagnostic des composants pour les deux systèmes.
+- Windows RDP : redirection explicite des lecteurs choisis, sans wildcard ni partage par défaut, confirmation à chaque session. SFTP : sélecteur de dossier local du système.
+- RDP intégré Windows et TLS post-quantique natif Windows restent à réaliser. Aucun assouplissement de la politique PQ obligatoire.
+
 ## 0.7.4-alpha
 - SSH/SFTP : échange hybride ML-KEM / SNTRUP préféré par défaut, politique obligatoire par profil sans repli. Moteur Windows natif : indication de l’algorithme d’échange initial réellement négocié ; OpenSSH : indication de la politique, pas une preuve de négociation. Les clés d’authentification classiques ne deviennent pas post-quantiques.
 - Nextcloud WebDAV : option TLS 1.3 hybride obligatoire (curl + OpenSSL 3.5+ et serveur compatibles), aucun repli ; le SSO navigateur reste non vérifiable et est refusé pour une nouvelle autorisation dans ce mode. Les dossiers synchronisés continuent d’utiliser les archives symétriques chiffrées.

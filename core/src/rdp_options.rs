@@ -10,6 +10,7 @@ pub struct RdpOptions {
     pub dynamic_resolution: bool,
     pub smart_sizing: bool,
     pub share_folder: String,
+    pub share_drives: String,
     pub clipboard: bool,
     pub fullscreen: bool,
     pub multimon: bool,
@@ -31,7 +32,7 @@ pub struct RdpOptions {
 }
 impl Default for RdpOptions {
     fn default() -> Self {
-        Self { domain: String::new(), width: 1280, height: 800, dynamic_resolution: true, smart_sizing: false, share_folder: String::new(),
+        Self { domain: String::new(), width: 1280, height: 800, dynamic_resolution: true, smart_sizing: false, share_folder: String::new(), share_drives: String::new(),
             clipboard: true, fullscreen: false, multimon: false, audio: false,
             auto_reconnect: true, certificate: "strict".into(), security: "nla".into(),
             resolution_mode: "custom".into(), color_depth: 0, network: "auto".into(),
@@ -54,6 +55,12 @@ impl RdpOptions {
         if !self.share_folder.is_empty() && (!Path::new(&self.share_folder).is_absolute() && !self.share_folder.starts_with('/') && !(self.share_folder.as_bytes().get(1)==Some(&b':') && matches!(self.share_folder.as_bytes().get(2),Some(b'/'|b'\\'))) && !self.share_folder.starts_with(r"\\") || self.share_folder.len() > 4096 || self.share_folder.chars().any(|c| c.is_control() || c == ',')) {
             return Err("Dossier RDP partagé invalide (chemin absolu, sans virgule)".into());
         }
+        // Letters only: never allow wildcard, paths or additional .rdp properties.
+        if !self.share_drives.is_empty() && (self.share_drives.len()>51 ||
+            !self.share_drives.split(',').all(|v|v.len()==1 && v.as_bytes()[0].is_ascii_uppercase()) ||
+            self.share_drives.split(',').collect::<std::collections::HashSet<_>>().len()!=self.share_drives.split(',').count()){
+            return Err("Lecteurs RDP invalides (lettres uniques, exemple D,E)".into());
+        }
         if !matches!(self.resolution_mode.as_str(), "custom" | "window" | "screen") ||
             !matches!(self.color_depth, 0 | 16 | 24 | 32) ||
             !matches!(self.network.as_str(), "auto" | "lan" | "wan" | "broadband" | "broadband-low" | "broadband-high" | "modem") ||
@@ -66,5 +73,18 @@ impl RdpOptions {
             return Err("Liste de moniteurs invalide (exemple : 0,1)".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn windows_drive_selection_is_explicit() {
+        let mut o=RdpOptions::default();
+        assert!(o.share_drives.is_empty());
+        for v in ["D,E","C",""] {o.share_drives=v.into();assert!(o.validate().is_ok());}
+        for v in ["*","C:","D,D","d","D,","D\r\nredirectclipboard:i:1"] {o.share_drives=v.into();assert!(o.validate().is_err());}
+        let old: RdpOptions=serde_json::from_str("{}").unwrap();
+        assert!(old.share_drives.is_empty());
     }
 }

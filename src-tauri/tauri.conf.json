@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OrigamiShell",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "identifier": "fr.origamishell.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -58,13 +58,21 @@
         "depends": [
           "openssh-clients",
           "curl",
-          "xdg-utils"
+          "xdg-utils",
+          "libsecret",
+          "freerdp",
+          "polkit"
         ]
       }
     },
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer/dependencies.nsh"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
       }
     }
   }

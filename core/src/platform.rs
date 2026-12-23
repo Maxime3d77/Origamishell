@@ -91,3 +91,48 @@ mod tests{
         assert!(validate_local_path(Path::new(r"\\.\PhysicalDrive0")).is_err());
     }
 }
+
+// Runtime diagnostics check the actual fixed paths used by the backends.
+// A present binary is not proof of working network, service or authentication.
+#[derive(serde::Serialize)]
+pub struct DependencyStatus {
+    pub name: &'static str,
+    pub feature: &'static str,
+    pub available: bool,
+    pub action: &'static str,
+}
+pub fn dependencies()->Vec<DependencyStatus>{
+    let mut list=Vec::new();
+    let mut add=|name,feature,available,action|list.push(DependencyStatus{name,feature,available,action});
+    add("OpenSSH","SSH/SFTP manuel",["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),if cfg!(windows){"openssh"}else{"linux"});
+    #[cfg(windows)] {
+        add("Moteur SSH natif","SSH/SFTP avec le coffre",true,"");
+        add("Gestionnaire d’identifiants","Déverrouillage local",true,"");
+        add("curl","Nextcloud et mises à jour",system32().join("curl.exe").is_file(),"windows");
+        add("Bureau à distance (mstsc)","RDP",crate::rdp::engine_info().is_some(),"windows");
+        add("Windows PowerShell","Terminal local",system32().join("WindowsPowerShell").join("v1.0").join("powershell.exe").is_file(),"windows");
+    }
+    #[cfg(not(windows))] {
+        add("curl","Nextcloud et mises à jour",Path::new("/usr/bin/curl").is_file(),"linux");
+        add("FreeRDP","RDP",["/usr/bin/xfreerdp3","/usr/bin/xfreerdp"].iter().any(|p|Path::new(p).is_file()),"linux");
+        add("secret-tool","Déverrouillage local (service de trousseau requis)",Path::new("/usr/bin/secret-tool").is_file(),"linux");
+        add("xdg-open","SSO dans le navigateur",Path::new("/usr/bin/xdg-open").is_file(),"linux");
+        add("pkexec","Mise à jour des paquets système",Path::new("/usr/bin/pkexec").is_file(),"linux");
+    }
+    list
+}
+/// Only a fixed Microsoft client capability can be requested; no arbitrary commands.
+pub fn install_openssh_client()->crate::Result<()>{
+    #[cfg(windows)] {
+        use std::{os::windows::ffi::OsStrExt,ffi::OsStr,ptr};
+        let wide=|s:&OsStr|s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+        let exe=system32().join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+        if !exe.is_file(){return Err("Windows PowerShell introuvable".into())}
+        let verb=wide(OsStr::new("runas"));
+        let exe=wide(exe.as_os_str());
+        let params=wide(OsStr::new("-NoProfile -NonInteractive -Command \"Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0 -ErrorAction Stop\""));
+        let result=unsafe{windows_sys::Win32::UI::Shell::ShellExecuteW(ptr::null_mut(),verb.as_ptr(),exe.as_ptr(),params.as_ptr(),ptr::null(),1)};
+        if result as usize>32{Ok(())}else{Err("Installation OpenSSH non lancée (autorisation refusée ou erreur Windows).".into())}
+    }
+    #[cfg(not(windows))] {Err("Cette action est spécifique à Windows.".into())}
+}

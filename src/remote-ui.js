@@ -17,7 +17,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     return `<section class="transfer-pane" data-side="${side}">
       <div class="pane-heading"><div><strong>${title}</strong><small>${sub}</small></div><span class="pane-count"></span></div>
       <div class="pane-nav"><button data-act="up" title="Dossier parent" aria-label="Dossier parent ${title}">↑</button><input data-act="path" aria-label="Chemin ${title}"><button data-act="go">Aller</button><button data-act="refresh" title="Actualiser" aria-label="Actualiser ${title}">↻</button></div>
-      <div class="pane-tools"><button data-act="mkdir" class="secondary-btn">+ Dossier</button><input data-act="filter" placeholder="Filtrer…" aria-label="Filtrer ${title}"></div>
+      <div class="pane-tools"><button data-act="mkdir" class="secondary-btn">+ Dossier</button>${side==='local'?'<button data-act="browse" class="secondary-btn" title="Choisir un dossier local ou un lecteur">Parcourir…</button>':''}<input data-act="filter" placeholder="Filtrer…" aria-label="Filtrer ${title}"></div>
       ${side==='remote'?'<div class="pane-commands"><button data-act="newfile" class="secondary-btn">+ Fichier</button><button data-act="edit" class="secondary-btn">Éditer</button><button data-act="rename" class="secondary-btn">Renommer</button><button data-act="move" class="secondary-btn">Déplacer</button><button data-act="remove" class="danger-btn">Supprimer</button></div>':''}
       <div class="pane-table"><table class="file-table"><thead><tr><th><input type="checkbox" data-act="all" aria-label="Tout sélectionner ${title}"></th><th>Nom</th><th>Taille</th><th>${side==='remote'?'Droits':''}</th></tr></thead><tbody></tbody></table></div>
       <div class="pane-footer"><span class="pane-selected"></span></div>
@@ -241,6 +241,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   f('#transfer-cancel').onclick=async()=>{stopQueue=true;f('#transfer-cancel').disabled=true;f('#transfer-detail').textContent='Annulation demandée…';if(activeTransfer)try{await invoke('transfer_cancel',{transferId:activeTransfer})}catch(e){notify(String(e),true)}};
   f('#sftp-upload-selected').onclick=()=>startTransfer('local',selected('local'));
   f('#sftp-download-selected').onclick=()=>startTransfer('remote',selected('remote'));
+  ctl('local','browse').onclick=async()=>{if(working)return;try{const path=await pickFile({directory:true,multiple:false,title:'Choisir le dossier ou lecteur local'});if(typeof path==='string'&&current&&!working)await op(()=>refresh('local',path));}catch(e){notify(String(e),true);}};
   f('#sftp-upload').onclick=async()=>{if(working)return;try{const paths=await pickFile({multiple:true,directory:false,title:'Sélectionner les fichiers à envoyer'});if(!paths)return;startTransfer('local',(Array.isArray(paths)?paths:[paths]).map(path=>({path,name:path.split(/[\\/]/).at(-1)})));}catch(e){notify(String(e),true)}};
   async function loadEditor(e){await invoke('editor_open',{...args(),path:e.path,editorId:'editor-'+crypto.randomUUID()});}
   function openEditor(e){if(!working)op(()=>loadEditor(e));}

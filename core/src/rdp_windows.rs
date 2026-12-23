@@ -23,9 +23,11 @@ fn profile(h:&Host,encrypted:Option<&str>)->Result<String>{
     let address=if h.address.contains(':'){format!("[{}]",h.address)}else{h.address.clone()};
     let user=if o.domain.is_empty()||h.username.contains(['\\','@']){h.username.clone()}else{format!(r"{}\{}",o.domain,h.username)};
     if user.chars().any(|c|c.is_control()){return Err("Utilisateur RDP invalide".into())}
-    let mut profile=format!("full address:s:{address}:{}\r\nusername:s:{user}\r\nscreen mode id:i:{}\r\ndesktopwidth:i:{}\r\ndesktopheight:i:{}\r\nredirectclipboard:i:{}\r\naudiomode:i:{}\r\naudiocapturemode:i:{}\r\nuse multimon:i:{}\r\nauthentication level:i:{}\r\nenablecredsspsupport:i:1\r\nprompt for credentials:i:{}\r\nredirectprinters:i:0\r\ndrivestoredirect:s:\r\nredirectcomports:i:0\r\nredirectsmartcards:i:0\r\nautoreconnection enabled:i:{}\r\nsmart sizing:i:{}\r\n",
+    let mut profile=format!("full address:s:{address}:{}\r\nusername:s:{user}\r\nscreen mode id:i:{}\r\ndesktopwidth:i:{}\r\ndesktopheight:i:{}\r\nredirectclipboard:i:{}\r\naudiomode:i:{}\r\naudiocapturemode:i:{}\r\nuse multimon:i:{}\r\nauthentication level:i:{}\r\nenablecredsspsupport:i:1\r\nprompt for credentials:i:{}\r\nredirectprinters:i:0\r\nredirectcomports:i:0\r\nredirectsmartcards:i:0\r\nautoreconnection enabled:i:{}\r\nsmart sizing:i:{}\r\n",
         h.port,if o.fullscreen||o.multimon{2}else{1},o.width,o.height,o.clipboard as u8,if o.audio{0}else{2},o.microphone as u8,o.multimon as u8,match o.certificate.as_str(){"ignore"=>0,"tofu"=>2,_=>1},encrypted.is_none() as u8,o.auto_reconnect as u8,(o.smart_sizing&&!o.dynamic_resolution&&!o.multimon) as u8);
     use std::fmt::Write as _;
+    let drives=o.share_drives.split(',').filter(|v|!v.is_empty()).map(|v|format!("{v}:\\;")).collect::<String>();
+    let _=write!(profile,"drivestoredirect:s:{drives}\r\n");
     let _=write!(profile,"dynamic resolution:i:{}\r\ncompression:i:{}\r\ndisable wallpaper:i:{}\r\n", (o.dynamic_resolution&&!o.multimon) as u8,o.compression as u8,(!o.wallpaper) as u8);
     if o.color_depth!=0{let _=write!(profile,"session bpp:i:{}\r\n",o.color_depth);}
     if o.multimon&&!o.monitors.is_empty(){let _=write!(profile,"selectedmonitors:s:{}\r\n",o.monitors);}
@@ -101,6 +103,12 @@ mod tests{
         assert!(text.contains("authentication level:i:1\r\n"));
         assert!(text.contains("dynamic resolution:i:1\r\n"));
         assert!(text.contains("smart sizing:i:0\r\n"));
+        assert!(text.contains("drivestoredirect:s:\r\n"));
+        h.rdp.share_drives="D,E".into();
+        assert!(profile(&h,None).unwrap().contains("drivestoredirect:s:D:\\;E:\\;\r\n"));
+        h.rdp.share_drives="*".into();
+        assert!(profile(&h,None).is_err());
+        h.rdp.share_drives.clear();
         assert!(!text.contains(secret));
         assert!(text.contains("password 51:b:"));
         let manual=profile(&h,None).unwrap();

@@ -75,3 +75,9 @@ test('custom themes support host overrides and preserve built-ins',()=>{
   const theme={id:'custom-test',label:'My theme',background:'#111122',foreground:'#efefef',accent:'#ffca78',ansi:ANSI_KEYS.map(k=>THEMES.graphite[k])};
   registerCustomThemes([theme,{...theme,id:'graphite'}]);assert.equal(THEMES['custom-test'].background,'#111122');assert.equal(sessionTheme('midnight','custom-test'),'custom-test');assert.equal(THEMES.graphite.label,'Graphite Melon');registerCustomThemes([]);assert.equal(sessionTheme('midnight','custom-test'),'midnight');
 });
+
+test('RDP Windows : partage de lecteurs explicites uniquement',()=>{
+ const rdp={...host,protocol:'rdp',port:3389};
+ for(const drives of ['','D,E','C'])assert.equal(validateHost({...rdp,rdp:{share_drives:drives}}),'');
+ for(const drives of ['*','C:','D,D','d','D,','C\nredirectclipboard:i:1'])assert.ok(validateHost({...rdp,rdp:{share_drives:drives}}));
+});
