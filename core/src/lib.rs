@@ -12,6 +12,8 @@ type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 
 fn default_protocol() -> String { "ssh".into() }
+fn default_quantum_policy()->String{"prefer".into()}
+pub mod quantum;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Host {
@@ -30,6 +32,7 @@ pub struct Host {
     #[serde(default)] pub rdp: rdp::RdpOptions,
     #[serde(default)] pub icon: String,
     #[serde(default)] pub tmux: bool,
+    #[serde(default="default_quantum_policy")] pub quantum_policy:String,
 }
 impl Host {
     pub fn validate(&self) -> Result<()> {
@@ -38,6 +41,7 @@ impl Host {
             !self.address.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_:".contains(&c)) {
             return Err("Hôte invalide (DNS, IPv4 ou IPv6 attendu)".into());
         }
+        if !quantum::valid_policy(&self.quantum_policy){return Err("Politique post-quantique invalide".into())}
         if !matches!(self.protocol.as_str(), "ssh" | "rdp") { return Err("Protocole invalide".into()); }
         if self.protocol == "rdp" {
             if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') || self.username.chars().any(|c| c.is_control() || c == '/') || !self.identity.is_empty() {
@@ -73,11 +77,11 @@ pub struct Config {
     pub font_size: u16, pub language: String,
     pub snippets: Vec<Snippet>, pub custom_themes: Vec<CustomTheme>, pub compact_mode: bool, pub sidebar_width: u16, pub split_ratio: u8,
     pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
-    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String, pub cloud_auto_backup: bool, pub cloud_keep_versions: u16,
+    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String, pub cloud_auto_backup: bool, pub cloud_keep_versions: u16, pub cloud_quantum_required:bool,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0 }
+        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0, cloud_quantum_required:false }
     }
 }
 impl Config {
@@ -135,7 +139,7 @@ pub enum Mode { Ssh, Sftp, Local }
 pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool, #[serde(default)] pub trusted_fingerprint: String }
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-pub enum TerminalEvent { Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
+pub enum TerminalEvent { Security { algorithm:String, hybrid:bool }, Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
 fn dimensions(rows: u16, cols: u16) -> PtySize {
     PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(2, 1000), pixel_width: 0, pixel_height: 0 }
 }
@@ -158,6 +162,7 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
             let exe=platform::ssh_tool(if ssh {"ssh"}else{"sftp"});
             if !exe.is_file(){return Err("Client OpenSSH introuvable. Sous Windows, activez Client OpenSSH dans les fonctionnalités facultatives.".into())}
             let mut c = CommandBuilder::new(exe);
+            if let Some(kex)=quantum::openssh_option(&host.quantum_policy)?{c.arg("-o");c.arg(kex);}
             if ssh {
                 c.arg("-tt");
                 #[cfg(unix)] if let Some(remote) = remote {
@@ -167,7 +172,8 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
                 }
             }
             c.arg(if ssh { "-p" } else { "-P" }); c.arg(host.port.to_string());
-            if let Some(auth) = auth { auth.configure(&mut c); if !ssh { c.arg("-o"); c.arg("ControlMaster=no"); c.arg("-o"); c.arg("ControlPath=none"); } } else { c.arg("-o"); c.arg("StrictHostKeyChecking=ask"); }
+            if !ssh || cfg!(windows) { c.arg("-o"); c.arg("ControlMaster=no"); c.arg("-o"); c.arg("ControlPath=none"); }
+            if let Some(auth) = auth { auth.configure(&mut c); } else { c.arg("-o"); c.arg("StrictHostKeyChecking=ask"); }
             for opt in ["ServerAliveInterval=20", "ServerAliveCountMax=3", "ForwardAgent=no", "ForwardX11=no"] {
                 c.arg("-o"); c.arg(opt);
             }
@@ -291,7 +297,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(), icon: String::new(), tmux: false }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
     }
     #[test] fn tmux_name_is_stable_and_shell_safe() {
         let cmd=tmux_command("host'; rm -rf /");
@@ -335,6 +341,7 @@ mod tests {
                 TerminalEvent::Data { base64 } => output.extend(STANDARD.decode(base64).unwrap()),
                 TerminalEvent::Exit { code } => { assert_eq!(code, Some(0)); break; },
                 TerminalEvent::Error { message } => panic!("{message}"),
+                TerminalEvent::Security{..}=>{},
             }
         }
         assert!(String::from_utf8_lossy(&output).contains("ORIGAMI_PTY_OK"));

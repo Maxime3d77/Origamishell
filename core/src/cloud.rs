@@ -6,7 +6,7 @@ use zeroize::{Zeroize,ZeroizeOnDrop,Zeroizing};
 use crate::vault::MAX_BACKUP;
 
 #[derive(Serialize,Deserialize,Zeroize,ZeroizeOnDrop)]
-pub struct SavedCredential {pub url:String,pub username:String,pub password:String}
+pub struct SavedCredential {pub url:String,pub username:String,pub password:String,#[serde(skip)] pub quantum_required:bool}
 #[derive(Serialize)]
 pub struct BackupResult {pub filename:String,pub bytes:u64,pub removed:usize,pub retention_warning:Option<String>}
 #[derive(Serialize)]
@@ -46,6 +46,23 @@ fn auth_config(credential:&SavedCredential)->Result<Zeroizing<Vec<u8>>>{
     buffer.extend_from_slice(b"\"\n");
     Ok(buffer)
 }
+fn pq_tls_backend(version:&str)->bool{
+    version.split_whitespace().find_map(|s|s.strip_prefix("OpenSSL/")).is_some_and(|v|{
+        let mut parts=v.split('.');let major=parts.next().and_then(|s|s.parse::<u32>().ok());
+        let minor=parts.next().and_then(|s|s.parse::<u32>().ok());
+        matches!((major,minor),(Some(3),Some(m)) if m>=5)||major.is_some_and(|m|m>3)
+    })
+}
+fn apply_quantum_tls(curl:&mut Command,required:bool)->Result<()>{
+    if !required{return Ok(())}
+    let version=crate::platform::curl().arg("--version").output().map_err(err)?;
+    if !version.status.success()||!pq_tls_backend(&String::from_utf8_lossy(&version.stdout)){
+        return Err("Nextcloud post-quantique obligatoire : curl avec OpenSSL 3.5 ou supérieur requis (Schannel et autres moteurs non vérifiés). Aucun repli conventionnel.".into())
+    }
+    // A fresh curl process, TLS 1.3 exclusively, only the hybrid group; no classical fallback.
+    curl.args(["--tlsv1.3","--tls-max","1.3","--curves","X25519MLKEM768"]);
+    Ok(())
+}
 fn request(credential:&SavedCredential,filename:&str,upload:Option<&Path>,download:Option<&Path>)->Result<()> {
     if !valid_filename(filename){return Err("Nom de sauvegarde invalide".into())}
     let base=normalize_url(&credential.url)?;
@@ -54,6 +71,7 @@ fn request(credential:&SavedCredential,filename:&str,upload:Option<&Path>,downlo
     // No redirects, no .curlrc, HTTPS only, TLS certificate verified by the system.
     let mut curl=crate::platform::curl();
     curl.args(["-q","--config","-","--basic","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","120","--max-filesize",&MAX_BACKUP.to_string(),"--write-out","%{http_code}","--url",&url]);
+    apply_quantum_tls(&mut curl,credential.quantum_required)?;
     if let Some(path)=upload{
         curl.args(["--header","If-None-Match: *","--header","Content-Type: application/octet-stream","--upload-file"]).arg(path).args(["--output",crate::platform::null_device()]);
     } else if let Some(path)=download{curl.arg("--output").arg(path);}
@@ -170,6 +188,7 @@ fn curl_bounded(url:&str,method:&str,input:Option<&[u8]>,auth:Option<&SavedCrede
     if ocs{origin(url.strip_suffix("?format=json").ok_or("Requête OCS invalide")?)?;}else{origin(url)?;}
     let mut curl=crate::platform::curl();
     curl.args(["-q","--silent","--show-error","--globoff","--proto","=https","--proto-redir","=https","--max-redirs","0","--connect-timeout","10","--max-time","25","--max-filesize",&max_size.to_string(),"--user-agent","OrigamiShell","--write-out","%{http_code}","--request",method,"--url",url]);
+    apply_quantum_tls(&mut curl,auth.is_some_and(|c|c.quantum_required))?;
     if ocs{curl.args(["--header","OCS-APIRequest: true","--header","Accept: application/json"]);}
     if let Some(body)=xml{curl.args(["--header","Content-Type: application/xml; charset=utf-8","--data-binary",body]);}
     for header in headers{curl.args(["--header",header]);}
@@ -379,7 +398,7 @@ pub fn poll_login(flow:&LoginFlow)->Result<Option<SavedCredential>>{
     let result:LoginResult=serde_json::from_slice(&body).map_err(|_|"Réponse d’autorisation Nextcloud invalide")?;
     let server=normalize_base(&result.server)?;
     if origin(&server)?!=flow.origin{return Err("Le serveur autorisé a changé d’origine ; jeton refusé".into())}
-    let mut credential=SavedCredential{url:format!("{server}/remote.php/dav/files/{}",encode_segment(&result.login_name)),username:result.login_name.clone(),password:result.app_password.clone()};
+    let mut credential=SavedCredential{url:format!("{server}/remote.php/dav/files/{}",encode_segment(&result.login_name)),username:result.login_name.clone(),password:result.app_password.clone(),quantum_required:false};
     validate_credential(&credential)?;
     // The login name can be an email address. Resolve the real WebDAV user id.
     // Explicit JSON response for the profile endpoint; never add a query to WebDAV credentials.
@@ -493,7 +512,17 @@ mod tests{
         assert!(normalize_url("https://cloud.example/remote.php/dav/files/demo?token=x").is_err());
         assert!(valid_filename("origamishell-12345-abcd.osb"));
         assert!(!valid_filename("../origamishell-123.osb"));
-        let c=SavedCredential{url:"https://cloud.example/remote.php/dav/files/demo".into(),username:"demo".into(),password:"pass\"word\\x".into()};
+        let c=SavedCredential{url:"https://cloud.example/remote.php/dav/files/demo".into(),username:"demo".into(),password:"pass\"word\\x".into(),quantum_required:false};
         assert_eq!(auth_config(&c).unwrap().as_slice(),b"user = \"demo:pass\\\"word\\\\x\"\n");
+    }
+}
+
+#[cfg(test)]
+mod pq_tests{
+    use super::*;
+    #[test]fn rejects_unverified_tls_backends(){
+        assert!(!pq_tls_backend("curl 8.18 Schannel"));
+        assert!(!pq_tls_backend("curl 8.18 OpenSSL/3.4.2"));
+        assert!(pq_tls_backend("curl 8.18 OpenSSL/3.5.0"));
     }
 }

@@ -49,9 +49,13 @@ struct Handler{
     approved:String,
     received:Arc<Mutex<Option<String>>>,
     refusal:Arc<Mutex<Option<String>>>,
+    negotiated:Arc<Mutex<Option<String>>>,
 }
 impl client::Handler for Handler{
     type Error=russh::Error;
+    async fn kex_done(&mut self,_secret:Option<&[u8]>,names:&russh::Names,_session:&mut client::Session)->std::result::Result<(),russh::Error>{
+        if let Ok(mut n)=self.negotiated.lock(){*n=Some(names.kex.as_ref().to_owned());}Ok(())
+    }
     async fn check_server_key(&mut self, server:&PublicKeyOrCertificate)->std::result::Result<bool,russh::Error>{
         // Only pin raw server keys, not unvalidated certificates.
         if server.certificate().is_some(){
@@ -68,20 +72,23 @@ impl client::Handler for Handler{
     }
 }
 
-pub(crate) struct Connection{handle:client::Handle<Handler>}
+pub(crate) struct Connection{handle:client::Handle<Handler>,negotiated:Arc<Mutex<Option<String>>>}
 pub(crate) type NativeChannel=Channel<client::Msg>;
 impl Connection{
     async fn connect(host:&Host,credential:Credential,approved:&str,pin_path:PathBuf)->Result<Arc<Self>>{
         let received=Arc::new(Mutex::new(None));
         let refusal=Arc::new(Mutex::new(None));
         let endpoint=format!("[{}]:{}",host.address.to_ascii_lowercase(),host.port);
-        let handler=Handler{endpoint:endpoint.clone(),pin_path:pin_path.clone(),approved:approved.into(),received:received.clone(),refusal:refusal.clone()};
-        let cfg=client::Config{keepalive_interval:Some(Duration::from_secs(20)),keepalive_max:3,..Default::default()};
+        let negotiated=Arc::new(Mutex::new(None));
+        let handler=Handler{endpoint:endpoint.clone(),pin_path:pin_path.clone(),approved:approved.into(),received:received.clone(),refusal:refusal.clone(),negotiated:negotiated.clone()};
+        let preferred=if host.quantum_policy=="require"{russh::Preferred::POST_QUANTUM}else{russh::Preferred::DEFAULT};
+        let cfg=client::Config{preferred,keepalive_interval:Some(Duration::from_secs(20)),keepalive_max:3,..Default::default()};
         let mut handle=match timeout(CONNECT_TIMEOUT,client::connect(Arc::new(cfg),(host.address.as_str(),host.port),handler)).await{
             Ok(Ok(h))=>h,
             Ok(Err(e))=>return Err(refusal.lock().map_err(err)?.clone().unwrap_or_else(||format!("Connexion SSH impossible : {e}"))),
             Err(_)=>return Err("Délai de connexion SSH dépassé".into())
         };
+        if host.quantum_policy=="require"&&!negotiated.lock().map_err(err)?.as_deref().is_some_and(crate::quantum::is_hybrid){return Err("Échange hybride post-quantique non négocié. Connexion bloquée avant authentification.".into())}
         let fp=received.lock().map_err(err)?.clone().ok_or("Empreinte SSH indisponible")?;
         if !check_pin(&pin_path,&endpoint,&fp,approved,true)?{return Err("Empreinte SSH non approuvée".into())}
         // No secrets in command line, environment, temporary files or terminal input.
@@ -95,7 +102,7 @@ impl Connection{
             }
         }).await.map_err(|_|"Délai d’authentification SSH dépassé")??;
         if !auth.success(){let _=handle.disconnect(Disconnect::ByApplication,"Authentication refused","").await;return Err("Authentification SSH refusée : vérifiez le compte du coffre et les autorisations du serveur.".into())}
-        Ok(Arc::new(Self{handle}))
+        Ok(Arc::new(Self{handle,negotiated}))
     }
     async fn channel(&self)->Result<NativeChannel>{
         timeout(CHANNEL_TIMEOUT,self.handle.channel_open_session()).await.map_err(|_|"Délai d’ouverture du canal SSH dépassé")?.map_err(err)
@@ -183,6 +190,7 @@ impl NativeSessions{
         let map=self.sessions.clone();let id=req.id;
         runtime()?.spawn(async move{
             let mut sink=sink;
+            if let Ok(n)=session.conn.negotiated.lock(){if let Some(algorithm)=n.clone(){sink(TerminalEvent::Security{hybrid:crate::quantum::is_hybrid(&algorithm),algorithm});}}
             let code=tokio::select!{
                 _=stopped.changed()=>Ok(Some(0)),
                 result=async{match channel{
@@ -325,13 +333,15 @@ mod transport_tests{
         let cfg=Arc::new(server::Config{keys:vec![host_key],auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
         let task=tokio::spawn(async move{let _=server.run_on_socket(cfg,&listener).await;});
         let dir=tempfile::tempdir().unwrap();let path=dir.path().join("pins.json");
-        let host=Host{id:"native-test".into(),name:"Native test".into(),address:"127.0.0.1".into(),username:"demo".into(),port,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"test".into(),protocol:"ssh".into(),rdp:crate::rdp::RdpOptions::default(),icon:String::new(),tmux:false};
+        let mut host=Host{id:"native-test".into(),name:"Native test".into(),address:"127.0.0.1".into(),username:"demo".into(),port,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"test".into(),protocol:"ssh".into(),rdp:crate::rdp::RdpOptions::default(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
+        host.quantum_policy="require".into();
         let password=||Credential::Password(Zeroizing::new("test-only-password".into()));
         let initial=Connection::connect(&host,password(),"",path.clone()).await;
         assert!(matches!(initial,Err(ref e) if e==&format!("{UNKNOWN}{fingerprint}")));
         assert_eq!(auths.load(Ordering::SeqCst),0);
         let conn=Connection::connect(&host,password(),&fingerprint,path.clone()).await.unwrap();
         assert_eq!(auths.load(Ordering::SeqCst),1);
+        assert!(conn.negotiated.lock().unwrap().as_deref().is_some_and(crate::quantum::is_hybrid));
         let mut terminal=conn.channel().await.unwrap();
         terminal.request_pty(true,"xterm-256color",80,24,0,0,&[(Pty::ECHO,1)]).await.unwrap();reply(&mut terminal).await.unwrap();
         terminal.request_shell(true).await.unwrap();reply(&mut terminal).await.unwrap();
@@ -371,5 +381,23 @@ mod transport_tests{
         assert!(matches!(changed,Err(ref e) if e.contains("MODIFIÉE")));
         assert_eq!(auths.load(Ordering::SeqCst),count);
         task.abort();
+        let listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+        host.port=listener.local_addr().unwrap().port();
+        let key=PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap();
+        let fp=key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let auths2=Arc::new(AtomicUsize::new(0));
+        let mut server=TestServer{key:PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap().public_key().clone(),auths:auths2.clone(),sftp:HashMap::new()};
+        let mut preferred=russh::Preferred::DEFAULT;
+        preferred.kex=std::borrow::Cow::Owned(vec![russh::kex::CURVE25519]);
+        let cfg=Arc::new(server::Config{keys:vec![key],preferred,auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
+        let task=tokio::spawn(async move{let _=server.run_on_socket(cfg,&listener).await;});
+        let path=dir.path().join("classic.json");
+        assert!(Connection::connect(&host,password(),&fp,path.clone()).await.is_err());
+        assert_eq!(auths2.load(Ordering::SeqCst),0);
+        host.quantum_policy="prefer".into();
+        let conn=Connection::connect(&host,password(),&fp,path).await.unwrap();
+        assert_eq!(conn.negotiated.lock().unwrap().as_deref(),Some("curve25519-sha256"));
+        assert_eq!(auths2.load(Ordering::SeqCst),1);
+        conn.disconnect().await;task.abort();
     }
 }

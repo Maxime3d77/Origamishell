@@ -44,6 +44,7 @@ async fn rdp_open(state: State<'_, AppState>, id: String, host: Host, password: 
     tauri::async_runtime::spawn_blocking(move || {
         host.validate()?;
         if host.protocol != "rdp" { return Err("Profil RDP requis".into()); }
+        origamishell_core::quantum::require_rdp_supported(&host.quantum_policy)?;
         let manual = rdp::manual_password(password);
         let secret = if host.credential_id.is_empty() { manual } else {
             vault.lock().map_err(|e| e.to_string())?.rdp_password(&host.credential_id, &host.username)?
@@ -215,8 +216,9 @@ async fn sftp_rename(state:State<'_,AppState>,session_id:String,source:String,de
 }
 #[tauri::command]
 async fn cloud_login_start(state:State<'_,AppState>,base:String)->Result<(),String>{
-    let login=state.cloud_login.clone();let vault=state.vault.clone();
+    let login=state.cloud_login.clone();let vault=state.vault.clone();let config_path=state.config_path.clone();let config_lock=state.config_lock.clone();
     tauri::async_runtime::spawn_blocking(move||{
+        if {let _guard=config_lock.lock().map_err(|e|e.to_string())?;origamishell_core::load_config(&config_path)?.cloud_quantum_required}{return Err("Le SSO navigateur ne peut pas garantir le mode post-quantique. Utilisez un mot de passe d’application déjà autorisé ou désactivez explicitement le mode obligatoire avant une nouvelle autorisation.".into())}
         if !vault.lock().map_err(|e|e.to_string())?.status().unlocked{return Err("Déverrouillez le coffre avant l’autorisation Nextcloud".into())}
         let mut pending=login.lock().map_err(|e|e.to_string())?;
         *pending=Some(cloud::begin_login(&base)?);Ok(())
@@ -226,9 +228,11 @@ async fn cloud_login_start(state:State<'_,AppState>,base:String)->Result<(),Stri
 struct CloudLoginStatus{pending:bool,url:Option<String>,username:Option<String>}
 #[tauri::command]
 async fn cloud_login_poll(state:State<'_,AppState>)->Result<CloudLoginStatus,String>{
-    let login=state.cloud_login.clone();let vault=state.vault.clone();
+    let login=state.cloud_login.clone();let vault=state.vault.clone();let config_path=state.config_path.clone();let config_lock=state.config_lock.clone();
     tauri::async_runtime::spawn_blocking(move||{
+        let strict={let _guard=config_lock.lock().map_err(|e|e.to_string())?;origamishell_core::load_config(&config_path)?.cloud_quantum_required};
         let mut pending=login.lock().map_err(|e|e.to_string())?;
+        if strict{*pending=None;return Err("Autorisation SSO annulée : mode post-quantique obligatoire.".into())}
         let flow=pending.as_ref().ok_or("Aucune autorisation en cours")?;
         match cloud::poll_login(flow){
             Ok(None)=>Ok(CloudLoginStatus{pending:true,url:None,username:None}),
@@ -278,13 +282,14 @@ async fn cloud_backup(state:State<'_,AppState>,url:String,username:String,passwo
 }
 #[tauri::command]
 async fn cloud_prepare_restore(state:State<'_,AppState>,url:String,username:String,password:String,filename:String,master:String)->Result<cloud::RestoreResult,String>{
-    let vault=state.vault.clone();let pending=state.pending_restore.clone();
+    let vault=state.vault.clone();let pending=state.pending_restore.clone();let config_path=state.config_path.clone();let config_lock=state.config_lock.clone();
     *pending.lock().map_err(|e|e.to_string())?=None;
     let dir=state.config_path.parent().ok_or("Dossier de configuration introuvable")?.to_owned();
     tauri::async_runtime::spawn_blocking(move||{
         let url=cloud::normalize_url(&url)?;
         let password=if password.is_empty(){vault.lock().map_err(|e|e.to_string())?.nextcloud_password(&url,&username)?.to_string()}else{password};
-        let credential=cloud::SavedCredential{url,username,password};
+        let quantum_required={let _guard=config_lock.lock().map_err(|e|e.to_string())?;origamishell_core::load_config(&config_path)?.cloud_quantum_required};
+        let credential=cloud::SavedCredential{url,username,password,quantum_required};
         let encrypted=cloud::download(&credential,&filename)?;
         let prepared=Vault::restore_to_folder(&encrypted,master,&dir)?;
         let folder=prepared.folder.to_string_lossy().into_owned();

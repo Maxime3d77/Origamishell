@@ -148,3 +148,10 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - Test Windows : chiffrer un mot de passe Unicode par DPAPI et vérifier son déchiffrement sur le même compte ; le profil RDP doit contenir seulement le blob chiffré et respecter le choix manuel/automatique et la politique de certificat.
 - Sur Windows 10/11, associer un compte de type mot de passe, connecter à un serveur de recette, vérifier domaine, certificat et politique de saisie ; essayer le bouton Mot de passe manuel. Vérifier la suppression du fichier temporaire à la fermeture normale. Un arrêt brutal peut laisser un profil chiffré lié au compte Windows.
 - Tester la console SFTP avec un compte du coffre et un serveur SSH de recette : pwd, ls, cd, lpwd, lcd, put/get vers des destinations inexistantes, mkdir, rm, rename et exit, fermeture pendant le transfert (vérifier les fichiers partiels). Pas d’écrasement. Le test Rust du serveur SSH embarqué vérifie aussi la console pwd/help/exit et le parser de chemins Windows.
+
+
+## 0.7.4-alpha
+- Serveur SSH de recette hybride : tester le mode obligatoire, l’empreinte, mot de passe/clé et SFTP. Serveur classique : obligatoire doit échouer sans authentification ; préféré doit négocier le classique.
+- OpenSSH : vérifier que le mode obligatoire n’accepte que les échanges hybrides ; ancien client sans algorithme compatible refusé. Badge de politique distinct du résultat natif.
+- Nextcloud : vérifier refus curl Schannel/OpenSSL antérieur à 3.5, puis WebDAV réel sur serveur TLS 1.3 X25519MLKEM768. Tester sauvegarde, liste, restauration et rotation. SSO non contrôlable refusé en mode obligatoire.
+- RDP : profil obligatoire refusé ; Windows mstsc conventionnel, tester résolution dynamique, paramètres réseau et multi-écrans sur une machine réelle.

@@ -14,15 +14,23 @@ type Handle=Arc<Mutex<Child>>;
 pub struct RdpSessions{children:Arc<Mutex<HashMap<String,Handle>>>}
 fn profile(h:&Host,encrypted:Option<&str>)->Result<String>{
     h.validate()?;
+    crate::quantum::require_rdp_supported(&h.quantum_policy)?;
     if h.protocol!="rdp"{return Err("Profil RDP requis".into())}
     let o=&h.rdp;
+    if o.view_mode=="embedded"{return Err("Le RDP intégré n’est pas encore disponible sous Windows. Utilisez la fenêtre séparée.".into())}
     if !o.share_folder.is_empty(){return Err("Le partage de dossier RDP n’est pas encore pris en charge sous Windows. Videz ce champ.".into())}
     if o.security=="tls"{return Err("Sous Windows, choisissez NLA ou Automatique.".into())}
     let address=if h.address.contains(':'){format!("[{}]",h.address)}else{h.address.clone()};
     let user=if o.domain.is_empty()||h.username.contains(['\\','@']){h.username.clone()}else{format!(r"{}\{}",o.domain,h.username)};
     if user.chars().any(|c|c.is_control()){return Err("Utilisateur RDP invalide".into())}
     let mut profile=format!("full address:s:{address}:{}\r\nusername:s:{user}\r\nscreen mode id:i:{}\r\ndesktopwidth:i:{}\r\ndesktopheight:i:{}\r\nredirectclipboard:i:{}\r\naudiomode:i:{}\r\naudiocapturemode:i:{}\r\nuse multimon:i:{}\r\nauthentication level:i:{}\r\nenablecredsspsupport:i:1\r\nprompt for credentials:i:{}\r\nredirectprinters:i:0\r\ndrivestoredirect:s:\r\nredirectcomports:i:0\r\nredirectsmartcards:i:0\r\nautoreconnection enabled:i:{}\r\nsmart sizing:i:{}\r\n",
-        h.port,if o.fullscreen||o.multimon{2}else{1},o.width,o.height,o.clipboard as u8,if o.audio{0}else{2},o.microphone as u8,o.multimon as u8,match o.certificate.as_str(){"ignore"=>0,"tofu"=>2,_=>1},encrypted.is_none() as u8,o.auto_reconnect as u8,(o.smart_sizing||o.dynamic_resolution) as u8);
+        h.port,if o.fullscreen||o.multimon{2}else{1},o.width,o.height,o.clipboard as u8,if o.audio{0}else{2},o.microphone as u8,o.multimon as u8,match o.certificate.as_str(){"ignore"=>0,"tofu"=>2,_=>1},encrypted.is_none() as u8,o.auto_reconnect as u8,(o.smart_sizing&&!o.dynamic_resolution&&!o.multimon) as u8);
+    use std::fmt::Write as _;
+    let _=write!(profile,"dynamic resolution:i:{}\r\ncompression:i:{}\r\ndisable wallpaper:i:{}\r\n", (o.dynamic_resolution&&!o.multimon) as u8,o.compression as u8,(!o.wallpaper) as u8);
+    if o.color_depth!=0{let _=write!(profile,"session bpp:i:{}\r\n",o.color_depth);}
+    if o.multimon&&!o.monitors.is_empty(){let _=write!(profile,"selectedmonitors:s:{}\r\n",o.monitors);}
+    let network=match o.network.as_str(){"modem"=>1,"broadband-low"=>2,"broadband"=>4,"broadband-high"=>4,"wan"=>5,"lan"=>6,_=>7};
+    let _=write!(profile,"connection type:i:{network}\r\nnetworkautodetect:i:{}\r\nbandwidthautodetect:i:{}\r\n",(network==7) as u8,(network==7) as u8);
     if let Some(hex)=encrypted{profile.push_str("password 51:b:");profile.push_str(hex);profile.push_str("\r\n");}
     Ok(profile)
 }
@@ -48,6 +56,7 @@ fn encrypt_password(password:&str)->Result<Zeroizing<String>>{
 impl RdpSessions{
     pub fn open(&self,id:String,host:Host,password:Zeroizing<String>,_viewport:Option<Viewport>,output:impl Fn(RdpEvent)+Send+'static)->Result<()>{
         host.validate()?;
+        crate::quantum::require_rdp_supported(&host.quantum_policy)?;
         let encrypted=if host.credential_id.is_empty(){None}else{
             if password.is_empty(){return Err("Mot de passe RDP vide dans le coffre".into())}
             Some(encrypt_password(&password)?)
@@ -81,7 +90,7 @@ mod tests{
     use super::*;
     #[test]
     fn encrypted_profile_and_manual_profile(){
-        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),icon:String::new(),tmux:false};
+        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
         h.rdp.domain="EXAMPLE".into();
         let secret="tést-密碼-🔑";
         let encrypted=encrypt_password(secret).unwrap();
@@ -90,6 +99,8 @@ mod tests{
         assert!(text.contains("username:s:EXAMPLE\\alice\r\n"));
         assert!(text.contains("prompt for credentials:i:0\r\n"));
         assert!(text.contains("authentication level:i:1\r\n"));
+        assert!(text.contains("dynamic resolution:i:1\r\n"));
+        assert!(text.contains("smart sizing:i:0\r\n"));
         assert!(!text.contains(secret));
         assert!(text.contains("password 51:b:"));
         let manual=profile(&h,None).unwrap();

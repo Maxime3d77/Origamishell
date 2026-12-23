@@ -359,7 +359,7 @@ mod tests{
         assert!(v.status().unlocked);
         v.set_idle_minutes(5).unwrap();assert!(!v.status().unlocked);
         v.unlock("test maître sauvegarde".into()).unwrap();
-        let cred=crate::cloud::SavedCredential{url:"https://cloud.example/remote.php/dav/files/demo".into(),username:"demo".into(),password:"app-test-secret".into()};
+        let cred=crate::cloud::SavedCredential{url:"https://cloud.example/remote.php/dav/files/demo".into(),username:"demo".into(),password:"app-test-secret".into(),quantum_required:false};
         v.remember_nextcloud(&cred).unwrap();
         assert_eq!(v.nextcloud_password(&cred.url,&cred.username).unwrap().as_str(),"app-test-secret");
         assert!(v.nextcloud_password("https://other.example/remote.php/dav/files/demo",&cred.username).is_err());

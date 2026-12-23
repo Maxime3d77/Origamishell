@@ -27,6 +27,7 @@ fn major_version(binary: &str) -> u8 {
 pub fn engine_info() -> Option<String> { engine().map(|binary| format!("FreeRDP {} · {}", major_version(binary), binary)) }
 pub fn arguments(host: &Host) -> Result<Vec<String>> { arguments_for(host, 2) }
 fn arguments_for(host: &Host, major: u8) -> Result<Vec<String>> {
+    crate::quantum::require_rdp_supported(&host.quantum_policy)?;
     host.validate()?;
     if host.protocol != "rdp" { return Err("Profil RDP requis".into()); }
     let opts = &host.rdp;

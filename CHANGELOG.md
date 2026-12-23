@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.4-alpha
+- SSH/SFTP : échange hybride ML-KEM / SNTRUP préféré par défaut, politique obligatoire par profil sans repli. Moteur Windows natif : indication de l’algorithme d’échange initial réellement négocié ; OpenSSH : indication de la politique, pas une preuve de négociation. Les clés d’authentification classiques ne deviennent pas post-quantiques.
+- Nextcloud WebDAV : option TLS 1.3 hybride obligatoire (curl + OpenSSL 3.5+ et serveur compatibles), aucun repli ; le SSO navigateur reste non vérifiable et est refusé pour une nouvelle autorisation dans ce mode. Les dossiers synchronisés continuent d’utiliser les archives symétriques chiffrées.
+- RDP : la politique obligatoire bloque explicitement les connexions dont l’échange ne peut pas être vérifié. Windows : résolution dynamique, couleur, réseau, compression, fond d’écran et moniteurs sélectionnés transmis au client mstsc. RDP intégré Windows toujours à réaliser.
+
 ## 0.7.3-alpha
 - Windows : comptes de mot de passe du coffre utilisables en RDP natif (mstsc). Mot de passe protégé par DPAPI utilisateur dans un profil temporaire, sans argument secret ni modification du Gestionnaire d’identifiants. Le prompt manuel reste disponible ; une politique Windows peut l’imposer.
 - Windows : console SFTP intégrée pour les comptes du coffre, y compris les clés protégées. Navigation locale/distante, transferts, création de dossiers, suppression et renommage sans shell ni écrasement.

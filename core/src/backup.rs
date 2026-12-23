@@ -78,7 +78,7 @@ impl BackupService{
                 Target::Nextcloud(url,username)=>{
                     let supplied=!password.is_empty();
                     let value=if supplied{password.to_string()}else{vault.nextcloud_password_with_touch(url,username,!automatic)?.to_string()};
-                    let c=SavedCredential{url:url.clone(),username:username.clone(),password:value};
+                    let c=SavedCredential{url:url.clone(),username:username.clone(),password:value,quantum_required:config.cloud_quantum_required};
                     cloud::validate_credential(&c)?;
                     if remember&&supplied{vault.remember_nextcloud(&c)?;}
                     Some(c)
@@ -96,7 +96,7 @@ impl BackupService{
         // destination and opt-in count have not changed during the upload.
         if config.cloud_keep_versions>0{
             match self.config(){
-                Ok(current) if current.cloud_keep_versions==config.cloud_keep_versions&&Target::from_config(&current).ok().as_ref()==Some(&target)=>{
+                Ok(current) if current.cloud_keep_versions==config.cloud_keep_versions&&current.cloud_quantum_required==config.cloud_quantum_required&&Target::from_config(&current).ok().as_ref()==Some(&target)=>{
                     // Verify the exact newly written encrypted bytes before deleting anything.
                     let verified=match &target{
                         Target::Folder(folder)=>cloud::read_folder_file(&Path::new(folder).join(&result.filename)),
@@ -105,7 +105,7 @@ impl BackupService{
                     match verified{
                         Ok(bytes) if bytes==data=>{
                             // The user may have changed the retention policy during readback.
-                            if self.config().ok().is_some_and(|c|c.cloud_keep_versions==config.cloud_keep_versions&&Target::from_config(&c).ok().as_ref()==Some(&target)){
+                            if self.config().ok().is_some_and(|c|c.cloud_keep_versions==config.cloud_keep_versions&&c.cloud_quantum_required==config.cloud_quantum_required&&Target::from_config(&c).ok().as_ref()==Some(&target)){
                                 let pruned=match &target{
                                     Target::Folder(folder)=>cloud::prune_folder(Path::new(folder),config.cloud_keep_versions,&result.filename),
                                     Target::Nextcloud(..)=>cloud::prune_webdav(credential.as_ref().ok_or("Compte Nextcloud absent")?,config.cloud_keep_versions,&result.filename),
@@ -150,7 +150,7 @@ impl BackupService{
             Target::Folder(path)=>cloud::list_folder_versions(Path::new(&path)),
             Target::Nextcloud(url,username)=>{
                 let password=if password.is_empty(){self.vault.lock().map_err(err)?.nextcloud_password(&url,&username)?.to_string()}else{password};
-                cloud::list_webdav_versions(&SavedCredential{url,username,password})
+                cloud::list_webdav_versions(&SavedCredential{url,username,password,quantum_required:config.cloud_quantum_required})
             }
         }
     }

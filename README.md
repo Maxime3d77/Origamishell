@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OrigamiShell</h1>
 <p align="center"><strong>Your infrastructure. Your freedom.</strong></p>
-<p align="center">v0.7.3-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
+<p align="center">v0.7.4-alpha · GPL-3.0-or-later · Linux / Windows (alpha)</p>
 
 Gestionnaire SSH/SFTP/RDP et terminal local open source, pour Linux et Windows (alpha).
 Logiciel libre GPL-3.0-or-later, sans compte, sans télémétrie, sans abonnement.
@@ -28,7 +28,7 @@ Dépôt : [Maxime3d77/Origamishell](https://github.com/Maxime3d77/Origamishell) 
 - Configuration persistante dans le dossier utilisateur Tauri, fichier JSON à permissions 0600 sous Linux ou protégé par les ACL du profil utilisateur Windows. Les secrets sont exclus du fichier de configuration ; ils vont exclusivement dans le coffre chiffré.
 
 ## Windows 10/11 x64 — première alpha
-- L’installateur Windows `OrigamiShell_0.7.3_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
+- L’installateur Windows `OrigamiShell_0.7.4_x64-setup.exe` est généré par GitHub Actions (NSIS, installation pour l’utilisateur, sans élévation pour une installation standard). Windows peut afficher SmartScreen : l’EXE n’est pas signé. Vérifier la provenance et le SHA-256 publié.
 - Terminal local PowerShell via ConPTY ; les connexions SSH/SFTP manuelles utilisent le **Client OpenSSH** de Windows (fonctionnalité facultative). Les comptes du coffre utilisent le moteur SSH/SFTP intégré. Onglets, duplication, snippets, thèmes et tmux distant restent accessibles.
 - Coffre chiffré, trousseau Gestionnaire d’identifiants Windows et sauvegardes Nextcloud/dossier. Les chemins locaux doivent être adaptés à la machine. Pour un compte du coffre, le moteur SSH intégré prend en charge les mots de passe, clés privées et passphrases sans les écrire sur disque ni les transmettre en arguments. Le terminal, le SFTP graphique, l’éditeur distant et la supervision partagent la connexion authentifiée. À la première connexion, comparer l’empreinte SHA-256 affichée à celle communiquée par l’administrateur ; une empreinte modifiée est refusée. Les empreintes de ce moteur sont enregistrées dans `%USERPROFILE%/.ssh/origamishell-hostkeys.json`, indépendamment d’OpenSSH. Le mode manuel OpenSSH reste disponible. La console SFTP native propose help, pwd, ls, cd, lpwd, lls, lcd, get, put, mkdir, lmkdir, rm, rename, exit ; chemins avec espaces entre guillemets, get/put avec source et destination explicites, transferts récursifs sans écrasement. Pas de glob, de shell ou de complétion ; fermer la session interrompt un transfert (vérifier les fichiers éventuellement partiels).
 - RDP via `mstsc.exe`, fenêtre native séparée, presse-papiers, audio, multimoniteur, mise à l’échelle. Le compte de type mot de passe peut être sélectionné dans le coffre : le mot de passe est chiffré par DPAPI (utilisateur courant) dans un profil .rdp temporaire supprimé à la fermeture normale ; aucun mot de passe en clair dans les arguments ou le fichier. Windows peut imposer une saisie interactive selon sa politique. Le bouton Mot de passe manuel force une nouvelle saisie dans mstsc. Pas d’intégration RDP à l’onglet ni partage ciblé d’un dossier ; les réglages FreeRDP spécifiques ne sont pas tous transposables. Le mode certificat « première confiance » correspond à la confirmation Windows, pas à l’épinglage FreeRDP.
@@ -306,3 +306,9 @@ chmod +x OrigamiShell*.AppImage
 ```
 
 Ces fichiers sont des préversions alpha : testez-les d'abord sur une machine de recette. Les sommes SHA-256 permettent de contrôler l'intégrité, mais ne remplacent pas une signature ; les paquets ne sont pas encore des mises à jour signées.
+
+## Politique cryptographique post-quantique (0.7.4)
+Le coffre et ses archives locales/cloud conservent XChaCha20-Poly1305 (256 bits) et Argon2id. Ce n’est ni une certification ni une garantie contre un poste compromis ou un mot de passe faible.
+- Dans chaque profil **Échange de clés**, Préférer (par défaut) place les échanges hybrides disponibles en priorité et autorise un repli classique ; Obligatoire limite SSH/SFTP aux algorithmes hybrides ML-KEM ou SNTRUP. Un ancien client/serveur incompatible est refusé. Sous Windows, le moteur natif affiche l’échange initial réellement négocié ; avec OpenSSH, le badge représente la politique demandée, pas un résultat confirmé. L’authentification serveur/utilisateur RSA/Ed25519 n’est pas post-quantique.
+- Nextcloud : dans Sauvegarde cloud, TLS post-quantique obligatoire impose TLS 1.3 et uniquement X25519MLKEM768 aux opérations WebDAV (curl avec OpenSSL >= 3.5 ; les autres backends sont refusés). Le serveur doit supporter le groupe. Autoriser Nextcloud AVANT d’activer l’option ou utiliser un mot de passe d’application. Le navigateur SSO et les clients de dossiers synchronisés ne peuvent pas être contrôlés par OrigamiShell. Aucun repli automatique en mode obligatoire.
+- RDP : ni mstsc ni la configuration FreeRDP actuelle ne permettent de garantir ce groupe cryptographique. Obligatoire bloque la connexion avant authentification ; Préférer accepte RDP conventionnel. La 0.7.4 améliore les options de fenêtre native Windows, pas le RDP intégré à l’onglet.
