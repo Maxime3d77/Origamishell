@@ -26,7 +26,27 @@ fn major_version(binary: &str) -> u8 {
 }
 pub fn engine_info() -> Option<String> { engine().map(|binary| format!("FreeRDP {} · {}", major_version(binary), binary)) }
 pub fn arguments(host: &Host) -> Result<Vec<String>> { arguments_for(host, 2) }
+// FreeRDP 3 releases differ: request explicit directions only when the installed
+// executable advertises both controls. Older engines keep native CLIPRDR defaults.
+fn supports_file_clipboard_options(help: &str) -> bool {
+    let help = help.to_ascii_lowercase();
+    help.contains("/clipboard:") && help.contains("direction-to") && help.contains("files-to")
+}
+fn explicit_file_clipboard(binary: &str) -> bool {
+    command_for(binary).arg("/help").stdin(Stdio::null()).output().ok()
+        .is_some_and(|o| supports_file_clipboard_options(&format!("{} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))))
+}
+fn clipboard_option(enabled: bool, explicit: bool) -> &'static str {
+    match (enabled, explicit) {
+        (false, _) => "-clipboard",
+        (true, true) => "/clipboard:use-selection:CLIPBOARD,direction-to:all,files-to:all",
+        (true, false) => "+clipboard",
+    }
+}
 fn arguments_for(host: &Host, major: u8) -> Result<Vec<String>> {
+    arguments_with_clipboard(host, major, false)
+}
+fn arguments_with_clipboard(host: &Host, major: u8, explicit_clipboard: bool) -> Result<Vec<String>> {
     crate::quantum::require_rdp_supported(&host.quantum_policy)?;
     host.validate()?;
     if host.protocol != "rdp" { return Err("Profil RDP requis".into()); }
@@ -36,7 +56,7 @@ fn arguments_for(host: &Host, major: u8) -> Result<Vec<String>> {
         format!("/size:{}x{}", opts.width, opts.height),
         "/from-stdin:force".into(),
         format!("/cert:{}", match opts.certificate.as_str() { "tofu" => "tofu", "ignore" => "ignore", _ => "deny" }),
-        if opts.clipboard { "+clipboard" } else { "-clipboard" }.into(),
+        clipboard_option(opts.clipboard, explicit_clipboard).into(),
         format!("/t:OrigamiShell — {}", host.name.chars().filter(|c| !c.is_control()).collect::<String>())];
     args.push(format!("/wm-class:{}", crate::rdp_branding::DEFAULT_CLASS));
     if opts.security == "auto" { args.push(if major >= 3 { "/sec:rdp:off" } else { "-sec-rdp" }.into()); }
@@ -132,7 +152,7 @@ impl RdpSessions {
             host.rdp.width=rect.width.clamp(640,8192);host.rdp.height=rect.height.clamp(480,8192);
             Some(crate::rdp_embed::Embedded::new(rect)?)
         }else{None};
-        let mut args = arguments_for(&host, major_version(binary))?;
+        let mut args = arguments_with_clipboard(&host, major_version(binary), host.rdp.clipboard && explicit_file_clipboard(binary))?;
         if let Some(ref view)=embedded{args.push(format!("/parent-window:{}",view.id()));args.push("-decorations".into());}
         let class = crate::rdp_branding::application_class();
         if let Some(arg) = args.iter_mut().find(|arg| arg.starts_with("/wm-class:")) { *arg = format!("/wm-class:{class}"); }
@@ -214,6 +234,27 @@ mod tests {
             assert!(args.contains(&flag.to_string()), "missing {flag}");
         }
         assert!(!args.iter().any(|s| s.starts_with("/p:") || s == "/cert:ignore"));
+    }
+    #[test]
+    fn file_clipboard_directions_are_capability_gated() {
+        let modern_help = "/clipboard:[[use-selection:atom],[direction-to:[all|local|remote|off]],[files-to:[all|local|remote|off]]]";
+        assert!(supports_file_clipboard_options(modern_help));
+        assert!(!supports_file_clipboard_options("+clipboard Redirect clipboard"));
+        assert!(!supports_file_clipboard_options("/clipboard:direction-to:all"));
+        let mut h = host();
+        let args = arguments_with_clipboard(&h, 3, true).unwrap();
+        assert!(args.contains(&"/clipboard:use-selection:CLIPBOARD,direction-to:all,files-to:all".into()));
+        assert!(!args.contains(&"+clipboard".into()));
+        assert!(!args.iter().any(|a| a.starts_with("/drive:")));
+        let legacy = arguments_with_clipboard(&h, 2, false).unwrap();
+        assert!(legacy.contains(&"+clipboard".into()));
+        assert!(!legacy.iter().any(|a| a.starts_with("/clipboard:")));
+        h.rdp.clipboard = false;
+        for explicit in [false, true] {
+            let args = arguments_with_clipboard(&h, 3, explicit).unwrap();
+            assert!(args.contains(&"-clipboard".into()));
+            assert!(!args.iter().any(|a| a.starts_with("/clipboard:") || a == "+clipboard"));
+        }
     }
     #[test]
     fn ignore_certificate_only_if_explicit() {
