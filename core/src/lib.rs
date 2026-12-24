@@ -42,8 +42,10 @@ impl Host {
             return Err("Hôte invalide (DNS, IPv4 ou IPv6 attendu)".into());
         }
         if !quantum::valid_policy(&self.quantum_policy){return Err("Politique post-quantique invalide".into())}
-        if !matches!(self.protocol.as_str(), "ssh" | "rdp") { return Err("Protocole invalide".into()); }
-        if self.protocol == "rdp" {
+        if !matches!(self.protocol.as_str(), "ssh" | "rdp" | "vnc") { return Err("Protocole invalide".into()); }
+        if self.protocol=="vnc" {
+            if !self.username.is_empty()||!self.identity.is_empty()||!self.credential_id.is_empty()||self.tmux{return Err("VNC : authentification dans TigerVNC uniquement".into())}
+        } else if self.protocol == "rdp" {
             if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') || self.username.chars().any(|c| c.is_control() || c == '/') || !self.identity.is_empty() {
                 return Err("Utilisateur RDP ou authentification invalide".into());
             }
@@ -420,6 +422,8 @@ mod http;
 #[cfg_attr(windows,path="keyring_windows.rs")]
 pub mod keyring;
 pub mod backup;
+pub mod sync;
+pub mod vnc;
 
 #[cfg_attr(windows,path="rdp_windows.rs")]
 pub mod rdp;

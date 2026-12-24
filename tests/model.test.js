@@ -81,3 +81,11 @@ test('RDP Windows : partage de lecteurs explicites uniquement',()=>{
  for(const drives of ['','D,E','C'])assert.equal(validateHost({...rdp,rdp:{share_drives:drives}}),'');
  for(const drives of ['*','C:','D,D','d','D,','C\nredirectclipboard:i:1'])assert.ok(validateHost({...rdp,rdp:{share_drives:drives}}));
 });
+
+test('VNC profile requires viewer authentication only',()=>{
+ const vnc={...host,protocol:'vnc',username:'',port:5900,credential_id:'',identity:'',tmux:false};
+ assert.equal(validateHost(vnc),'');
+ assert.ok(validateHost({...vnc,username:'root'}));
+ assert.ok(validateHost({...vnc,credential_id:'secret'}));
+ assert.ok(validateHost({...vnc,tmux:true}));
+});

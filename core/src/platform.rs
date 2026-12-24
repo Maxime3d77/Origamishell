@@ -110,6 +110,7 @@ pub fn dependencies()->Vec<DependencyStatus>{
     add("OpenSSH Client",if bundled_ssh_dir().is_some(){"Inclus avec OrigamiShell · SSH/SFTP manuel"}else{"SSH/SFTP manuel (client système en développement)"},["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),"windows_install");
     #[cfg(not(windows))]
     add("OpenSSH","SSH/SFTP manuel",["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),"linux");
+    add("TigerVNC","VNC · fenêtre séparée",crate::vnc::engine().is_some(),if cfg!(windows){"vnc_windows"}else{"linux"});
     add("TLS natif · Rustls","HTTPS / Nextcloud / mises à jour · ML-KEM",true,"");
     #[cfg(windows)] {
         add("Moteur SSH natif","SSH/SFTP avec le coffre",true,"");

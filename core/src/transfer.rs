@@ -119,6 +119,83 @@ async fn copy_file(sftp:&Sftp,dir:Direction,p:&Planned,cancel:&AtomicBool,mut ti
     if nbytes!=p.size{return Err("La taille du fichier source a changé".into())}
     Ok(nbytes)
 }
+/// Explicit, single-file resume. Compare every existing byte with the source
+/// before appending. Never truncate and never silently accept a mismatched prefix.
+pub async fn resume_file(sftp:&Sftp,direction:Direction,source:&str,dest:&str,cancel:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
+    use sha2::{Digest,Sha256};
+    use tokio::io::AsyncSeekExt;
+    use std::io::SeekFrom;
+    let remote_path=if direction==Direction::Upload{dest}else{source};
+    if !remote_path.starts_with('/'){return Err("Chemin distant absolu requis".into())}
+    let remote_path=remote::checked(remote_path)?;
+    let local_path=absolute(if direction==Direction::Upload{source}else{dest})?;
+    if remote_path.file_name().is_none()||local_path.file_name().is_none(){return Err("Fichier régulier requis".into())}
+    let lm=fs::symlink_metadata(local_path).await.map_err(err)?;
+    if crate::platform::local_reparse_point(&lm)||!lm.is_file(){return Err("Fichier local régulier requis (sans lien symbolique)".into())}
+    let rm=remote::regular(sftp,remote_path).await?;
+    let remote_size=rm.len().ok_or("Taille distante indisponible")?;
+    let (total,offset)=if direction==Direction::Upload{(lm.len(),remote_size)}else{(remote_size,lm.len())};
+    if offset>total{return Err("Le fichier de destination est plus grand que la source : reprise refusée".into())}
+    let mut local=if direction==Direction::Upload{fs::File::open(local_path).await.map_err(err)?}else{
+        fs::OpenOptions::new().read(true).append(true).open(local_path).await.map_err(err)?
+    };
+    let mut remote=if direction==Direction::Upload{sftp.options().read(true).append(true).open(remote_path).await.map_err(err)?}else{sftp.open(remote_path).await.map_err(err)?};
+    if local.metadata().await.map_err(err)?.len()!=lm.len()||remote.metadata().await.map_err(err)?.len()!=Some(remote_size){return Err("Un fichier a changé durant l’ouverture".into())}
+    // Check paths again after opening; no named link may be resumed.
+    let m=fs::symlink_metadata(local_path).await.map_err(err)?;
+    if crate::platform::local_reparse_point(&m)||!m.is_file()||m.len()!=lm.len(){return Err("Fichier local modifié".into())}
+    remote::regular(sftp,remote_path).await?;
+    let mut compared=0u64;let mut digest=Sha256::new();
+    emit(Progress{phase:"verifying",current:source.into(),bytes:0,total_bytes:total,done:0,total_items:1});
+    while compared<offset{
+        check_cancel(cancel)?;
+        let n=(offset-compared).min(CHUNK as u64) as u32;
+        let bytes=remote.read(n,BytesMut::new()).await.map_err(err)?.ok_or("Préfixe distant incomplet")?;
+        if bytes.is_empty()||bytes.len()>n as usize{return Err("Lecture SFTP invalide".into())}
+        let mut buf=vec![0u8;bytes.len()];local.read_exact(&mut buf).await.map_err(err)?;
+        if buf.as_slice()!=&bytes[..]{return Err("Le fichier partiel ne correspond pas au début de la source. Aucune écriture effectuée.".into())}
+        digest.update(&buf);compared+=bytes.len() as u64;
+        emit(Progress{phase:"verifying",current:source.into(),bytes:compared,total_bytes:total,done:0,total_items:1});
+    }
+    if local.metadata().await.map_err(err)?.len()!=lm.len()||remote.metadata().await.map_err(err)?.len()!=Some(remote_size){return Err("Un fichier a changé pendant la vérification".into())}
+    let mut written=offset;
+    emit(Progress{phase:"copying",current:source.into(),bytes:written,total_bytes:total,done:0,total_items:1});
+    while written<total{
+        check_cancel(cancel)?;
+        let n=(total-written).min(CHUNK as u64) as u32;
+        match direction{
+            Direction::Upload=>{
+                let mut buf=vec![0u8;n as usize];local.read_exact(&mut buf).await.map_err(err)?;
+                remote.write_all(&buf).await.map_err(err)?;digest.update(&buf);written+=u64::from(n);
+            }
+            Direction::Download=>{
+                let buf=remote.read(n,BytesMut::new()).await.map_err(err)?.ok_or("Source distante interrompue")?;
+                if buf.is_empty()||buf.len()>n as usize{return Err("Lecture SFTP invalide".into())}
+                local.write_all(&buf).await.map_err(err)?;digest.update(&buf);written+=buf.len() as u64;
+            }
+        }
+        emit(Progress{phase:"copying",current:source.into(),bytes:written,total_bytes:total,done:0,total_items:1});
+    }
+    if direction==Direction::Upload&&sftp.support_fsync(){remote.sync_all().await.map_err(err)?;}
+    if direction==Direction::Download{local.sync_all().await.map_err(err)?;}
+    if local.metadata().await.map_err(err)?.len()!=total||remote.metadata().await.map_err(err)?.len()!=Some(total){return Err("Taille finale inattendue ; vérifiez le fichier partiel".into())}
+    // Verify the completed destination independently, on the same open handle.
+    let expected=digest.finalize();let mut actual=Sha256::new();let mut verified=0u64;
+    match direction{Direction::Upload=>{remote.seek(SeekFrom::Start(0)).await.map_err(err)?;},Direction::Download=>{local.seek(SeekFrom::Start(0)).await.map_err(err)?;}}
+    while verified<total{
+        check_cancel(cancel)?;
+        let n=(total-verified).min(CHUNK as u64) as u32;
+        match direction{
+            Direction::Upload=>{let b=remote.read(n,BytesMut::new()).await.map_err(err)?.ok_or("Destination distante incomplète")?;if b.is_empty()||b.len()>n as usize{return Err("Lecture SFTP invalide".into())}actual.update(&b);verified+=b.len() as u64;}
+            Direction::Download=>{let mut b=vec![0u8;n as usize];local.read_exact(&mut b).await.map_err(err)?;actual.update(&b);verified+=u64::from(n);}
+        }
+    }
+    if actual.finalize()!=expected||local.metadata().await.map_err(err)?.len()!=total||remote.metadata().await.map_err(err)?.len()!=Some(total){return Err("Vérification finale SHA-256 échouée ; ne considérez pas le transfert comme terminé".into())}
+    remote.close().await.map_err(err)?;
+    emit(Progress{phase:"copying",current:source.into(),bytes:total,total_bytes:total,done:1,total_items:1});
+    Ok(TransferResult{bytes:total,items:1})
+}
+
 pub async fn transfer(sftp:&Sftp,direction:Direction,source:&str,dest:&str,cancel:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
     let remote_absolute=|s:&str|->Result<PathBuf>{if !s.starts_with('/'){return Err("Chemin distant absolu requis".into())}Ok(remote::checked(s)?.to_owned())};
     let (src,dst)=match direction{Direction::Upload=>(absolute(source)?.to_owned(),remote_absolute(dest)?),Direction::Download=>(remote_absolute(source)?,absolute(dest)?.to_owned())};
@@ -203,6 +280,17 @@ mod tests{
         // Tauri requires Send command futures.
         fn must_send<T: Send>(_:T){}
         must_send(transfer(&remote.client,Direction::Upload,&path(&src),&path(&forbidden),&cancel,|_|{}));
+        cancel.store(false,Ordering::Relaxed);
+        let full=base.join("full");let partial=base.join("partial");let download=base.join("download");
+        let content:Vec<u8>=(0..100_001).map(|i|(i%251) as u8).collect();
+        fs::write(&full,&content).await.unwrap();fs::write(&partial,&content[..38_123]).await.unwrap();
+        assert_eq!(resume_file(&remote.client,Direction::Upload,&path(&full),&path(&partial),&cancel,|_|{}).await.unwrap().bytes,content.len() as u64);
+        assert_eq!(fs::read(&partial).await.unwrap(),content);
+        fs::write(&download,&content[..45_123]).await.unwrap();
+        resume_file(&remote.client,Direction::Download,&path(&partial),&path(&download),&cancel,|_|{}).await.unwrap();assert_eq!(fs::read(&download).await.unwrap(),content);
+        fs::write(&download,b"not the prefix").await.unwrap();
+        assert!(resume_file(&remote.client,Direction::Download,&path(&partial),&path(&download),&cancel,|_|{}).await.is_err());
+        assert_eq!(fs::read(&download).await.unwrap(),b"not the prefix");
         remote.finish().await;
     }
 }
