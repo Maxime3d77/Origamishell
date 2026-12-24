@@ -222,7 +222,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       const progress=new Channel();const since=performance.now();
       progress.onmessage=p=>{
         if(activeTransfer!==transferId)return;
-        if(p.phase==='verifying'){f('#transfer-detail').textContent='Vérification du préfixe : '+fmt(p.bytes);return;}
+        if(p.phase==='verifying'||p.phase==='validating'){f('#transfer-progress').value=p.totalBytes?100*p.bytes/p.totalBytes:0;f('#transfer-detail').textContent=(p.phase==='verifying'?'Vérification du préfixe : ':'Vérification SHA-256 finale : ')+fmt(p.bytes)+' / '+fmt(p.totalBytes);return;}
         if(p.phase==='planning'){f('#transfer-detail').textContent='Analyse de '+p.current;return;}
         const percent=p.totalBytes?100*p.bytes/p.totalBytes:100*p.done/Math.max(1,p.totalItems);
         f('#transfer-progress').value=Math.min(100,Math.max(0,percent));

@@ -145,7 +145,7 @@ pub async fn resume_file(sftp:&Sftp,direction:Direction,source:&str,dest:&str,ca
     let m=fs::symlink_metadata(local_path).await.map_err(err)?;
     if crate::platform::local_reparse_point(&m)||!m.is_file()||m.len()!=lm.len(){return Err("Fichier local modifié".into())}
     remote::regular(sftp,remote_path).await?;
-    let mut compared=0u64;let mut digest=Sha256::new();
+    let mut compared=0u64;let mut digest=Sha256::new();let mut last=Instant::now();
     emit(Progress{phase:"verifying",current:source.into(),bytes:0,total_bytes:total,done:0,total_items:1});
     while compared<offset{
         check_cancel(cancel)?;
@@ -155,7 +155,7 @@ pub async fn resume_file(sftp:&Sftp,direction:Direction,source:&str,dest:&str,ca
         let mut buf=vec![0u8;bytes.len()];local.read_exact(&mut buf).await.map_err(err)?;
         if buf.as_slice()!=&bytes[..]{return Err("Le fichier partiel ne correspond pas au début de la source. Aucune écriture effectuée.".into())}
         digest.update(&buf);compared+=bytes.len() as u64;
-        emit(Progress{phase:"verifying",current:source.into(),bytes:compared,total_bytes:total,done:0,total_items:1});
+        if last.elapsed()>=Duration::from_millis(150)||compared==offset{emit(Progress{phase:"verifying",current:source.into(),bytes:compared,total_bytes:total,done:0,total_items:1});last=Instant::now();}
     }
     if local.metadata().await.map_err(err)?.len()!=lm.len()||remote.metadata().await.map_err(err)?.len()!=Some(remote_size){return Err("Un fichier a changé pendant la vérification".into())}
     let mut written=offset;
@@ -174,13 +174,14 @@ pub async fn resume_file(sftp:&Sftp,direction:Direction,source:&str,dest:&str,ca
                 local.write_all(&buf).await.map_err(err)?;digest.update(&buf);written+=buf.len() as u64;
             }
         }
-        emit(Progress{phase:"copying",current:source.into(),bytes:written,total_bytes:total,done:0,total_items:1});
+        if last.elapsed()>=Duration::from_millis(150)||written==total{emit(Progress{phase:"copying",current:source.into(),bytes:written,total_bytes:total,done:0,total_items:1});last=Instant::now();}
     }
     if direction==Direction::Upload&&sftp.support_fsync(){remote.sync_all().await.map_err(err)?;}
     if direction==Direction::Download{local.sync_all().await.map_err(err)?;}
     if local.metadata().await.map_err(err)?.len()!=total||remote.metadata().await.map_err(err)?.len()!=Some(total){return Err("Taille finale inattendue ; vérifiez le fichier partiel".into())}
     // Verify the completed destination independently, on the same open handle.
     let expected=digest.finalize();let mut actual=Sha256::new();let mut verified=0u64;
+    emit(Progress{phase:"validating",current:source.into(),bytes:0,total_bytes:total,done:0,total_items:1});
     match direction{Direction::Upload=>{remote.seek(SeekFrom::Start(0)).await.map_err(err)?;},Direction::Download=>{local.seek(SeekFrom::Start(0)).await.map_err(err)?;}}
     while verified<total{
         check_cancel(cancel)?;
@@ -189,7 +190,9 @@ pub async fn resume_file(sftp:&Sftp,direction:Direction,source:&str,dest:&str,ca
             Direction::Upload=>{let b=remote.read(n,BytesMut::new()).await.map_err(err)?.ok_or("Destination distante incomplète")?;if b.is_empty()||b.len()>n as usize{return Err("Lecture SFTP invalide".into())}actual.update(&b);verified+=b.len() as u64;}
             Direction::Download=>{let mut b=vec![0u8;n as usize];local.read_exact(&mut b).await.map_err(err)?;actual.update(&b);verified+=u64::from(n);}
         }
+        if last.elapsed()>=Duration::from_millis(150)||verified==total{emit(Progress{phase:"validating",current:source.into(),bytes:verified,total_bytes:total,done:0,total_items:1});last=Instant::now();}
     }
+    if direction==Direction::Upload&&lm.modified().ok()!=local.metadata().await.map_err(err)?.modified().ok(){return Err("La source locale a été modifiée pendant la reprise".into())}
     if actual.finalize()!=expected||local.metadata().await.map_err(err)?.len()!=total||remote.metadata().await.map_err(err)?.len()!=Some(total){return Err("Vérification finale SHA-256 échouée ; ne considérez pas le transfert comme terminé".into())}
     remote.close().await.map_err(err)?;
     emit(Progress{phase:"copying",current:source.into(),bytes:total,total_bytes:total,done:1,total_items:1});

@@ -130,7 +130,7 @@ const productivity=mountProductivity({getConfig:()=>config,save,notify,activeTab
 ]});
 function chooseView(view){selectedView=view;query='';$('#host-search').value='';renderSidebar();renderRail();}
 function renderRail(){rail.replaceChildren();for(const [v,i,l] of [['all','server','Connexions'],['favorites','star','Favoris'],['workspaces','grid','Workspaces']]){const b=button(i,l,()=>chooseView(v),'rail-btn');b.classList.toggle('selected',selectedView===v);rail.append(b);}rail.append(button('lock','Coffre-fort',()=>vaultUI.open(),'rail-btn'),button('folder','Explorateur SFTP',()=>remoteUI.openFiles(),'rail-btn'),button('layers','Exécution multiserveur',()=>remoteUI.openMulti(),'rail-btn'),button('book','Snippets SSH',()=>productivity.openSnippets(),'rail-btn'),button('activity','Supervision',()=>remoteUI.openMonitor(),'rail-btn'),el('div','rail-spacer'),button('settings','Préférences',openSettings,'rail-btn'));}
-function save(){if(!configReady){notify('Configuration non chargée : écriture refusée.',true);return;}const snapshot=structuredClone(config);$('#save-state').textContent='Enregistrement…';configSaving=configSaving.catch(()=>{}).then(async()=>{if(isDesktop)await invoke('save_config',{config:snapshot});$('#save-state').textContent=isDesktop?'Enregistré localement':'Aperçu (non enregistré)';}).catch(e=>{notify('Enregistrement impossible : '+e,true);$('#save-state').textContent='Erreur de sauvegarde';});}
+function save(){if(syncBusy){notify('Synchronisation en cours : attendez la fin avant de modifier les préférences.',true);return;}if(!configReady){notify('Configuration non chargée : écriture refusée.',true);return;}const snapshot=structuredClone(config);$('#save-state').textContent='Enregistrement…';configSaving=configSaving.catch(()=>{}).then(async()=>{if(isDesktop)await invoke('save_config',{config:snapshot});$('#save-state').textContent=isDesktop?'Enregistré localement':'Aperçu (non enregistré)';}).catch(e=>{notify('Enregistrement impossible : '+e,true);$('#save-state').textContent='Erreur de sauvegarde';});}
 let hostAccounts=[],hostAccountsReady=false,hostAccountGeneration=0;
 function applyHostAccount(fill=false){
   const selected=$('#vault-account').value,entry=hostAccounts.find(x=>x.id===selected);
@@ -713,6 +713,8 @@ $('#cloud-sync').onclick=()=>cloudOperation(async()=>{
   config.cloud_mode='nextcloud';config.cloud_url=target.url;config.cloud_username=target.username;await persistCloud();
   $('#cloud-apply-restore').hidden=true;
   cloudStatus('Comparaison chiffrée des données locales et Nextcloud…');syncBusy=true;
+  const controls=[...$('#settings-dialog').querySelectorAll('button,input,select,textarea')].map(e=>[e,e.disabled]);
+  for(const [e] of controls)e.disabled=true;
   try{
     let result=await invoke('cloud_sync',{password,phrase,resolution:null});
     if(result.state==='conflict'){
@@ -727,7 +729,7 @@ $('#cloud-sync').onclick=()=>cloudOperation(async()=>{
       config={...defaultConfig(),...await invoke('load_config')};registerCustomThemes(config.custom_themes);configReady=true;applyTheme();renderSidebar();renderRail();showPanels();loadCloudSettings();loadRemember();
     }
     cloudStatus(result.message+(result.recovery?'\nCopie de récupération : '+result.recovery:''));notify('Synchronisation Nextcloud terminée.');
-  }finally{phrase='';password='';syncBusy=false;}
+  }finally{for(const [e,disabled] of controls)e.disabled=disabled;phrase='';password='';syncBusy=false;}
 });
 $('#cloud-forget').onclick=()=>cloudOperation(async()=>{
   if(!await vaultUI.ensureUnlocked())throw Error('Déverrouillage annulé.');
