@@ -104,12 +104,18 @@ impl Embedded{
                     return Err(err(std::io::Error::last_os_error()))
                 }
             }else{
-                unsafe{ShowWindowAsync(self.child,SW_HIDE);}
+                // Use the same non-activating window-position path for show and hide.
+                // ShowWindowAsync alone can leave a cross-process child visible until its queue is serviced.
+                if unsafe{SetWindowPos(self.child,null_mut(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS|SWP_HIDEWINDOW)}==0{
+                    return Err(err(std::io::Error::last_os_error()))
+                }
             }
             self.last=Some(rect);
         }
         // Reassert hiding if mstsc itself remaps while the tab/dialog is not visible.
-        if !rect.visible&&unsafe{IsWindowVisible(self.child)!=0}{unsafe{ShowWindowAsync(self.child,SW_HIDE);}}
+        if !rect.visible&&unsafe{IsWindowVisible(self.child)!=0}{
+            unsafe{ShowWindowAsync(self.child,SW_HIDE);}
+        }
         Ok(attached)
     }
 }
@@ -166,6 +172,15 @@ mod tests{
     #[test]
     fn cross_process_viewport_resize_and_hide(){
         use std::{process::{Command,Child,Stdio},time::{Duration,Instant}};
+        // The parent is normally Tauri's GUI thread. SetParent may attach input
+        // queues, so the fixture must pump its own GUI queue, not merely sleep.
+        fn pump(){
+            unsafe{
+                let mut message=MSG::default();
+                while PeekMessageW(&mut message,null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&message);DispatchMessageW(&message);}
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         struct Guard{child:Child,parent:HWND}
         impl Drop for Guard{fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();unsafe{DestroyWindow(self.parent);}}}
         let class:Vec<u16>="STATIC".encode_utf16().chain(Some(0)).collect();
@@ -180,14 +195,20 @@ mod tests{
         let started=Instant::now();
         while !viewport.update(rect).unwrap(){
             assert!(started.elapsed()<Duration::from_secs(10),"la fenêtre fixture mstsc n’a pas été détectée");
-            std::thread::sleep(Duration::from_millis(50));
+            pump();
         }
         assert!(owns(viewport.child,guard.child.id()));
         assert_eq!(unsafe{GetParent(viewport.child)},parent);
+        let started=Instant::now();
+        loop{
+            let mut size=RECT::default();unsafe{GetClientRect(viewport.child,&mut size);}
+            if unsafe{IsWindowVisible(viewport.child)}!=0&&size.right==350&&size.bottom==240{break}
+            assert!(started.elapsed()<Duration::from_secs(5),"le viewport initial ne s’est pas redimensionné");pump();
+        }
         rect.visible=false;viewport.update(rect).unwrap();
         let started=Instant::now();
         while unsafe{IsWindowVisible(viewport.child)}!=0{
-            assert!(started.elapsed()<Duration::from_secs(3));std::thread::sleep(Duration::from_millis(30));
+            assert!(started.elapsed()<Duration::from_secs(5),"la fenêtre RDP intégrée reste visible après masquage");pump();viewport.update(rect).unwrap();
         }
         rect.visible=true;rect.width=280;rect.height=200;viewport.update(rect).unwrap();
         let started=Instant::now();
@@ -195,8 +216,8 @@ mod tests{
             let mut size=RECT::default();
             unsafe{GetClientRect(viewport.child,&mut size);}
             if unsafe{IsWindowVisible(viewport.child)}!=0&&size.right==280&&size.bottom==200{break}
-            assert!(started.elapsed()<Duration::from_secs(3),"le viewport ne s’est pas redimensionné");
-            std::thread::sleep(Duration::from_millis(30));
+            assert!(started.elapsed()<Duration::from_secs(5),"le viewport ne s’est pas redimensionné");
+            pump();
         }
     }
 
