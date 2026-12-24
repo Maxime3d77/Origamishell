@@ -59,7 +59,9 @@ export function validateHost(host) {
   if(!['prefer','require'].includes(host.quantum_policy??'prefer'))return 'Politique post-quantique invalide.';
   if (!host.name.trim()) return 'Le nom est obligatoire.';
   if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse invalide.';
-  if(host.protocol==='rdp'){
+  if(host.protocol==='vnc'){
+    if(host.username||host.identity||host.credential_id||host.tmux)return 'VNC utilise uniquement les identifiants saisis dans TigerVNC.';
+  }else if(host.protocol==='rdp'){
     const r={...defaultRdp(),...host.rdp};
     if(!host.username.trim()||host.username.length>100||host.username.startsWith('-')||/[\x00-\x1f\x7f/]/.test(host.username))return 'Utilisateur RDP invalide.';
     if(host.identity)return 'Une clé SSH ne peut pas être utilisée pour le RDP.';

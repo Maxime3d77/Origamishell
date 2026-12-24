@@ -16,7 +16,7 @@ pub const MAX_BACKUP: u64 = 40 * 1024 * 1024;
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 struct Envelope { version: u8, salt: String, nonce: String, ciphertext: String }
-#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Secret {
     pub id: String, pub label: String, pub username: String, pub kind: String, pub value: String,
     #[serde(default,skip_serializing_if="String::is_empty")] pub passphrase: String,
@@ -99,6 +99,43 @@ fn validate(entry:&Secret)->Result<()>{
     if (!entry.passphrase.is_empty() && entry.kind!="ssh-key") || entry.passphrase.len()>4096 || entry.passphrase.contains('\0') {return Err("Phrase secrète de clé invalide".into())}
     if entry.kind=="password" && entry.value.chars().any(|c|c.is_control()){return Err("Caractères de contrôle interdits dans un mot de passe à insérer".into())}
     Ok(())
+}
+const SYNC_AAD:&[u8]=b"OrigamiShell portable sync v1";
+#[derive(Serialize,Deserialize)]
+struct SyncPayload {
+    hosts:Vec<crate::Host>,workspaces:Vec<crate::Workspace>,snippets:Vec<crate::Snippet>,
+    custom_themes:Vec<crate::CustomTheme>,secrets:Vec<Secret>,
+}
+impl SyncPayload {
+    fn from_local(config:&crate::Config,records:&[Secret])->Self{
+        let mut hosts=config.hosts.clone();
+        for h in &mut hosts{
+            // Device-specific paths and local resource redirection are never sent.
+            h.identity.clear();h.rdp.share_folder.clear();h.rdp.share_drives.clear();h.rdp.monitors.clear();
+        }
+        Self{hosts,workspaces:config.workspaces.clone(),snippets:config.snippets.clone(),
+            custom_themes:config.custom_themes.clone(),secrets:records.iter().filter(|s|s.kind!="nextcloud"&&s.id!="origami-nextcloud-v1").cloned().collect()}
+    }
+    fn validate(&self)->Result<()>{
+        let mut cfg=crate::Config::default();
+        cfg.hosts=self.hosts.clone();cfg.workspaces=self.workspaces.clone();cfg.snippets=self.snippets.clone();cfg.custom_themes=self.custom_themes.clone();cfg.validate()?;
+        if self.hosts.iter().any(|h|!h.identity.is_empty()||!h.rdp.share_folder.is_empty()||!h.rdp.share_drives.is_empty()||!h.rdp.monitors.is_empty()){return Err("Chemin propre à un poste dans la synchronisation".into())}
+        let mut ids=std::collections::HashSet::new();
+        if self.secrets.len()>10_000{return Err("Trop d’entrées dans le coffre synchronisé".into())}
+        for s in &self.secrets{
+            validate(s)?;
+            if s.kind=="nextcloud"||s.id=="origami-nextcloud-v1"||!ids.insert(&s.id){return Err("Entrée de coffre synchronisé invalide".into())}
+        }
+        Ok(())
+    }
+    fn empty(&self)->bool{self.hosts.is_empty()&&self.workspaces.is_empty()&&self.snippets.is_empty()&&self.custom_themes.is_empty()&&self.secrets.is_empty()}
+}
+fn sync_stamp(key:&[u8;32],plain:&[u8])->String{
+    use sha2::{Digest,Sha256};
+    // A local, keyed change detector (not a remote authentication token). Length framing
+    // prevents extension; the AEAD below authenticates the actual remote payload.
+    let mut h=Sha256::new();h.update(b"OrigamiShell sync local revision v1");h.update(key);h.update((plain.len() as u64).to_le_bytes());h.update(plain);
+    format!("{:x}",h.finalize())
 }
 impl Vault {
     pub fn new(path:PathBuf)->Self{Self{path,unlocked:None,idle_minutes:30}}
@@ -208,6 +245,53 @@ impl Vault {
             return Err("Le compte du coffre doit être un mot de passe correspondant à l’utilisateur RDP".into());
         }
         Ok(Zeroizing::new(record.value.clone()))
+    }
+    pub(crate) fn sync_capture(&mut self,config:&crate::Config)->Result<(Zeroizing<Vec<u8>>,String,bool)>{
+        let path=self.path.clone();let data=self.access()?;
+        if read_checked(&path)?!=data.revision{return Err("Coffre modifié par un autre processus".into())}
+        let payload=SyncPayload::from_local(config,&data.records);payload.validate()?;
+        let plain=Zeroizing::new(serde_json::to_vec(&payload).map_err(err)?);
+        if plain.len()>24*1024*1024{return Err("Données de synchronisation trop volumineuses".into())}
+        let stamp=sync_stamp(&data.key,&plain);
+        Ok((plain,stamp,payload.empty()))
+    }
+    pub(crate) fn sync_encrypt(plain:&[u8],phrase:&str)->Result<Vec<u8>>{
+        let salt=random::<16>()?;let nonce=random::<24>()?;let key=derive(phrase,&salt)?;
+        let encrypted=cipher(&key).encrypt(XNonce::from_slice(&nonce),Payload{msg:plain,aad:SYNC_AAD}).map_err(|_|"Chiffrement de synchronisation impossible")?;
+        let bytes=serde_json::to_vec(&Envelope{version:1,salt:STANDARD.encode(salt),nonce:STANDARD.encode(nonce),ciphertext:STANDARD.encode(encrypted)}).map_err(err)?;
+        if bytes.len() as u64>MAX_BACKUP{return Err("Données de synchronisation trop volumineuses".into())}
+        Ok(bytes)
+    }
+    pub(crate) fn sync_decrypt(bytes:&[u8],phrase:&str)->Result<Zeroizing<Vec<u8>>>{
+        if bytes.len() as u64>MAX_BACKUP{return Err("Données de synchronisation trop volumineuses".into())}
+        let env:Envelope=serde_json::from_slice(bytes).map_err(|_|"Format de synchronisation invalide")?;
+        if env.version!=1{return Err("Version de synchronisation non prise en charge".into())}
+        let key=derive(phrase,&decode::<16>(&env.salt)?)?;
+        let nonce=decode::<24>(&env.nonce)?;let encrypted=STANDARD.decode(env.ciphertext).map_err(err)?;
+        let plain=Zeroizing::new(cipher(&key).decrypt(XNonce::from_slice(&nonce),Payload{msg:&encrypted,aad:SYNC_AAD}).map_err(|_|"Phrase de synchronisation incorrecte ou données altérées")?);
+        if plain.len()>24*1024*1024{return Err("Données de synchronisation trop volumineuses".into())}
+        let payload:SyncPayload=serde_json::from_slice(&plain).map_err(|_|"Contenu synchronisé invalide")?;payload.validate()?;
+        Ok(Zeroizing::new(serde_json::to_vec(&payload).map_err(err)?))
+    }
+    pub(crate) fn sync_apply(&mut self,config_path:&Path,config:&crate::Config,plain:&[u8])->Result<(String,PathBuf)>{
+        let payload:SyncPayload=serde_json::from_slice(plain).map_err(err)?;payload.validate()?;
+        let mut next=config.clone();next.hosts=payload.hosts;next.workspaces=payload.workspaces;next.snippets=payload.snippets;next.custom_themes=payload.custom_themes;
+        for h in &mut next.hosts{
+            if let Some(old)=config.hosts.iter().find(|old|old.id==h.id&&old.address==h.address&&old.port==h.port&&old.username==h.username&&old.protocol==h.protocol){
+                if h.credential_id.is_empty(){h.identity=old.identity.clone();}
+                h.rdp.share_folder=old.rdp.share_folder.clone();h.rdp.share_drives=old.rdp.share_drives.clone();h.rdp.monitors=old.rdp.monitors.clone();
+            }
+        }
+        next.validate()?;
+        let path=self.path.clone();let data=self.access()?;
+        if read_checked(&path)?!=data.revision{return Err("Le coffre local a changé".into())}
+        let mut records=payload.secrets;
+        records.extend(data.records.iter().filter(|s|s.kind=="nextcloud"||s.id=="origami-nextcloud-v1").cloned());
+        let next_vault=encode_vault(&data.key,&data.salt,&records)?;
+        let stamp=sync_stamp(&data.key,plain);
+        let prepared=PreparedRestore{folder:config_path.parent().ok_or("Dossier local invalide")?.to_owned(),config:next,vault:next_vault};
+        let previous=self.apply_restore(config_path,&prepared)?;
+        Ok((stamp,previous))
     }
     /// Local stamp over the complete persisted configuration and encrypted vault.
     fn stamp(config:&crate::Config,revision:&[u8])->Result<String>{
@@ -332,6 +416,25 @@ impl Vault {
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn sync_preserves_device_credentials_and_rejects_wrong_phrase(){
+        let a=tempfile::tempdir().unwrap();let b=tempfile::tempdir().unwrap();
+        let mut va=super::Vault::new(a.path().join("vault.json"));let mut vb=super::Vault::new(b.path().join("vault.json"));
+        va.create("local vault password A".into()).unwrap();vb.create("local vault password B".into()).unwrap();
+        let mut ca=crate::Config::default();ca.snippets.push(crate::Snippet{id:"s".into(),name:"Status".into(),command:"uptime".into()});
+        let cb=crate::Config::default();let path=b.path().join("config.json");crate::save_config(&path,&cb).unwrap();
+        va.put(super::Secret{id:"demo".into(),label:"Example".into(),username:"demo".into(),kind:"password".into(),value:"demo-secret-A".into(),passphrase:String::new()}).unwrap();
+        let cred=crate::cloud::SavedCredential{url:"https://cloud.example/remote.php/dav/files/demo/folder".into(),username:"demo".into(),password:"device-B".into(),quantum_required:false};vb.remember_nextcloud(&cred).unwrap();
+        let (payload,_,_)=va.sync_capture(&ca).unwrap();
+        let bytes=super::Vault::sync_encrypt(&payload,"shared sync phrase 123").unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("demo-secret-A"));
+        assert!(super::Vault::sync_decrypt(&bytes,"wrong phrase").is_err());
+        let decoded=super::Vault::sync_decrypt(&bytes,"shared sync phrase 123").unwrap();
+        let (stamp,prior)=vb.sync_apply(&path,&cb,&decoded).unwrap();assert!(prior.join("vault.json").is_file());assert!(!vb.status().unlocked);
+        vb.unlock("local vault password B".into()).unwrap();
+        assert_eq!(vb.reveal("demo").unwrap(),"demo-secret-A");assert_eq!(vb.nextcloud_password(&cred.url,&cred.username).unwrap().as_str(),"device-B");
+        let synced=crate::load_config(&path).unwrap();assert_eq!(synced.snippets[0].command,"uptime");
+        assert_eq!(vb.sync_capture(&synced).unwrap().1,stamp);
+    }
     #[test]fn passphrase_is_encrypted_and_legacy_entries_load(){
         let legacy:Secret=serde_json::from_str(r#"{"id":"old","label":"Legacy","username":"","kind":"ssh-key","value":"key"}"#).unwrap();
         assert!(legacy.passphrase.is_empty());

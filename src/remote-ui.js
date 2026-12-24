@@ -24,7 +24,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     </section>`;
   }
   file.insertAdjacentHTML('beforeend',`<div class="transfer-grid">${paneMarkup('local','Local','Cet ordinateur')}<div class="transfer-arrows"><button id="sftp-upload-selected" class="transfer-arrow" title="Envoyer les éléments sélectionnés" aria-label="Envoyer la sélection">→</button><button id="sftp-download-selected" class="transfer-arrow" title="Télécharger les éléments sélectionnés" aria-label="Télécharger la sélection">←</button></div>${paneMarkup('remote','Distant','Serveur SSH')}</div>
-    <div class="transfer-actions"><button id="sftp-upload" class="secondary-btn">Choisir des fichiers…</button><span>Glissez les éléments vers l'autre panneau ou utilisez les flèches.</span><span id="sftp-status" role="status"></span></div>
+    <div class="transfer-actions"><button id="sftp-upload" class="secondary-btn">Choisir des fichiers…</button><label class="setting-check"><input id="sftp-resume" type="checkbox"> Reprendre les fichiers partiels</label><span>Glissez les éléments vers l'autre panneau ou utilisez les flèches.</span><span id="sftp-status" role="status"></span></div>
     <div id="sftp-error" class="form-error remote-message" role="alert"></div>
     <section id="transfer-panel" class="transfer-panel" hidden><div class="transfer-head"><div><strong id="transfer-title">Transferts</strong><small id="transfer-detail"></small></div><button id="transfer-cancel" class="secondary-btn">Annuler</button></div><progress id="transfer-progress" max="100"></progress><div id="transfer-jobs" class="transfer-jobs"></div></section>
     <div id="sftp-context" class="file-context" role="menu" hidden></div>
@@ -35,7 +35,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   function closeFile(){closeContext();if(working){notify('Une opération SFTP est en cours.');return;}file.close();}
   file.addEventListener('cancel',e=>{e.preventDefault();if(!f('#sftp-context').hidden)closeContext();else closeFile()});
   file.addEventListener('close',()=>{closeContext();current=null;drag=null;});
-  function setBusy(b){working=b;if(b)closeContext();file.querySelectorAll('.transfer-grid button,.transfer-grid input,#sftp-upload').forEach(e=>e.disabled=b);if(!b){renderRows('local');renderRows('remote');}updateSelection();}
+  function setBusy(b){working=b;if(b)closeContext();file.querySelectorAll('.transfer-grid button,.transfer-grid input,#sftp-upload,#sftp-resume').forEach(e=>e.disabled=b);if(!b){renderRows('local');renderRows('remote');}updateSelection();}
   async function op(fn){
     if(working)return;setBusy(true);f('#sftp-error').textContent='';f('#sftp-status').textContent='En cours…';
     try{await fn();f('#sftp-status').textContent='Prêt';}catch(e){f('#sftp-error').textContent=String(e);f('#sftp-status').textContent='Échec';}finally{setBusy(false);}
@@ -204,10 +204,13 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     const target=panes[side==='local'?'remote':'local'].path;
     if(!isAbsolute(side==='local'?'remote':'local',target)){notify('Sélectionnez un dossier de destination valide.',true);return;}
     const direction=side==='local'?'upload':'download';
-    if(!confirm((direction==='upload'?'Envoyer':'Télécharger')+' '+items.length+' élément(s) vers '+target+' ?\nLes fichiers existants ne sont pas écrasés. Les liens symboliques sont refusés.'))return;
-    op(()=>runQueue(direction,items,target));
+    const resume=f('#sftp-resume').checked;
+    if(resume&&items.some(e=>e.kind==='directory')){notify('La reprise concerne uniquement les fichiers individuels.',true);return;}
+    if(!confirm((direction==='upload'?'Envoyer':'Télécharger')+' '+items.length+' élément(s) vers '+target+' ?\n'+(resume?'Reprise : chaque destination doit déjà exister et correspondre exactement au préfixe de la source. Aucun écrasement.':'Les fichiers existants ne sont pas écrasés. Les liens symboliques sont refusés.')))return;
+    op(()=>runQueue(direction,items,target,resume));
+    f('#sftp-resume').checked=false;
   }
-  async function runQueue(direction,items,target){
+  async function runQueue(direction,items,target,resume=false){
     stopQueue=false;f('#transfer-panel').hidden=false;f('#transfer-cancel').disabled=false;
     const jobs=f('#transfer-jobs');jobs.replaceChildren();const rows=items.map(e=>{const row=el('div','transfer-job');const label=el('span','',e.name);const status=el('small','','En attente');row.append(label,status);jobs.append(row);return status});
     let failures=0,ok=0;
@@ -219,6 +222,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       const progress=new Channel();const since=performance.now();
       progress.onmessage=p=>{
         if(activeTransfer!==transferId)return;
+        if(p.phase==='verifying'||p.phase==='validating'){f('#transfer-progress').value=p.totalBytes?100*p.bytes/p.totalBytes:0;f('#transfer-detail').textContent=(p.phase==='verifying'?'Vérification du préfixe : ':'Vérification SHA-256 finale : ')+fmt(p.bytes)+' / '+fmt(p.totalBytes);return;}
         if(p.phase==='planning'){f('#transfer-detail').textContent='Analyse de '+p.current;return;}
         const percent=p.totalBytes?100*p.bytes/p.totalBytes:100*p.done/Math.max(1,p.totalItems);
         f('#transfer-progress').value=Math.min(100,Math.max(0,percent));
@@ -226,7 +230,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
         f('#transfer-detail').textContent=fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+p.done+'/'+p.totalItems+' éléments · '+fmt(p.bytes/elapsed)+'/s · '+p.current;
       };
       try{
-        const result=await invoke('sftp_transfer',{...args(),transferId,direction,source:item.path,dest:join(target,item.name),progress});
+        const result=await invoke('sftp_transfer',{...args(),transferId,direction,source:item.path,dest:join(target,item.name),resume,progress});
         rows[i].textContent='Terminé · '+fmt(result.bytes);rows[i].className='remote-ok';ok++;
         f('#transfer-progress').value=100;
       }catch(e){rows[i].textContent=stopQueue?'Annulé':'Échec : '+String(e);rows[i].className='remote-fail';failures++;}

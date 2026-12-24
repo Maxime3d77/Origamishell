@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0-alpha — en validation
+- Nextcloud : synchronisation bidirectionnelle à la demande des connexions, workspaces, snippets, thèmes et secrets du coffre. Phrase de synchronisation distincte, enveloppe chiffrée, contrôle ETag et choix en cas de conflit. Les paramètres locaux, chemins et autorisations Nextcloud restent propres au poste. Pas de fusion granulaire ou synchronisation automatique à ce stade.
+- SFTP : reprise explicite de fichiers individuels, vérification du préfixe et contrôle SHA-256 final, dans les deux sens.
+- VNC : profils, lancement/fermeture de TigerVNC et onglet de contrôle, avec authentification dans le viewer. TLS X509 distant, VncAuth uniquement sur loopback ; pas de rendu intégré. Le paquet Linux installe la dépendance ; Windows nécessite TigerVNC séparément.
+- Nouveau README et installateur Linux de dernière release publiée (y compris les préversions), contrôles SHA-256.
+
 ## 0.7.7-alpha
 - Windows : mode SSH keyboard-interactive/MFA natif ; dialogues successifs, prompts masqués selon le serveur, notifications sans réponse, continuation après un premier facteur accepté partiellement.
 - Les canaux SFTP et commandes partagent la connexion authentifiée. Pas de stockage des réponses MFA, pas de relance MFA automatique ; empreinte contrôlée avant tout secret et fermeture/annulation des connexions en cours.

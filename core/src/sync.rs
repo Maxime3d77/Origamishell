@@ -1,0 +1,151 @@
+//! On-demand, encrypted bidirectional Nextcloud sync. Separate from snapshots.
+//! A strong ETag is required for compare-and-swap; conflicts never resolve silently.
+use crate::{cloud::{self,SavedCredential},err,load_config,vault::{Vault,MAX_BACKUP},Result};
+use serde::{Deserialize,Serialize};
+use std::{io::{Read,Write},path::Path,sync::Mutex,time::Duration};
+use zeroize::Zeroizing;
+const NAME:&str="origamishell-sync-v1.bin";
+
+#[derive(Deserialize,Serialize,Debug)]
+#[serde(rename_all="camelCase")]
+pub struct SyncResult {
+    pub state:String, pub message:String, pub local_stamp:String, pub remote_etag:String,
+    pub recovery:Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct Resolution { pub side:String,pub local_stamp:String,pub remote_etag:String }
+#[derive(Deserialize,Serialize)]
+struct Baseline { url:String,username:String,stamp:String,etag:String }
+struct Head { bytes:Vec<u8>,etag:String }
+fn strong_etag(value:&str)->bool{
+    value.len()>=2&&value.len()<=256&&value.starts_with('"')&&value.ends_with('"')&&value[1..value.len()-1].bytes().all(|b|b>=0x21&&b<=0x7e&&b!=b'"')
+}
+fn url(c:&SavedCredential,name:&str)->Result<String>{cloud::validate_credential(c)?;Ok(format!("{}/{}",cloud::normalize_url(&c.url)?,name))}
+fn get(c:&SavedCredential)->Result<Option<Head>>{
+    let client=crate::http::client(c.quantum_required,Duration::from_secs(120),false)?;
+    let response=client.get(url(c,NAME)?).basic_auth(&c.username,Some(&c.password)).send().map_err(|e|crate::http::send_error(e,c.quantum_required))?;
+    if response.status().as_u16()==404{return Ok(None)}
+    if response.status().as_u16()!=200{return Err(format!("Synchronisation Nextcloud : HTTP {}",response.status().as_u16()))}
+    let etag=response.headers().get("etag").and_then(|v|v.to_str().ok()).filter(|v|strong_etag(v)).ok_or("Nextcloud ne fournit pas d’ETag fort : synchronisation refusée.")?.to_owned();
+    if response.content_length().is_some_and(|n|n>MAX_BACKUP){return Err("Données de synchronisation trop volumineuses".into())}
+    let mut bytes=Vec::new();response.take(MAX_BACKUP+1).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64>MAX_BACKUP{return Err("Données de synchronisation trop volumineuses".into())}
+    Ok(Some(Head{bytes,etag}))
+}
+fn put(c:&SavedCredential,name:&str,bytes:&[u8],etag:Option<&str>)->Result<()>{
+    if bytes.len() as u64>MAX_BACKUP{return Err("Données de synchronisation trop volumineuses".into())}
+    let client=crate::http::client(c.quantum_required,Duration::from_secs(120),false)?;
+    let request=client.put(url(c,name)?).basic_auth(&c.username,Some(&c.password)).header("Content-Type","application/octet-stream");
+    let request=match etag{Some(v) if strong_etag(v)=>request.header("If-Match",v),Some(_)=>return Err("ETag invalide".into()),None=>request.header("If-None-Match","*")};
+    let response=request.body(bytes.to_vec()).send().map_err(|e|crate::http::send_error(e,c.quantum_required))?;
+    match response.status().as_u16(){
+        200|201|204=>Ok(()),
+        409|412=>Err("Le fichier Nextcloud a changé pendant la synchronisation. Relancez la comparaison ; aucun écrasement demandé.".into()),
+        n=>Err(format!("Écriture Nextcloud : HTTP {n}")),
+    }
+}
+fn read_baseline(path:&Path,c:&SavedCredential)->Option<Baseline>{
+    let f=std::fs::File::open(path).ok()?;let mut data=Vec::new();f.take(16385).read_to_end(&mut data).ok()?;
+    if data.len()>16384{return None}
+    let b:Baseline=serde_json::from_slice(&data).ok()?;
+    (b.url==c.url&&b.username==c.username&&strong_etag(&b.etag)).then_some(b)
+}
+fn save_baseline(path:&Path,c:&SavedCredential,stamp:String,etag:String)->Result<()>{
+    let mut f=tempfile::NamedTempFile::new_in(path.parent().ok_or("Dossier local invalide")?).map_err(err)?;
+    f.write_all(&serde_json::to_vec(&Baseline{url:c.url.clone(),username:c.username.clone(),stamp,etag}).map_err(err)?).map_err(err)?;
+    f.as_file().sync_all().map_err(err)?;f.persist(path).map_err(err)?;
+    Ok(())
+}
+#[derive(Debug,PartialEq)]
+enum Action{Push,Pull,Equal,Conflict}
+fn decide(same:bool,empty:bool,stamp:&str,etag:Option<&str>,base:Option<&Baseline>)->Action{
+    if same{return Action::Equal}
+    match (etag,base){
+        (None,None)=>Action::Push,
+        (None,Some(_))=>Action::Conflict,
+        (Some(_),None) if empty=>Action::Pull,
+        (Some(e),Some(b)) if b.etag==e=>Action::Push,
+        (Some(_),Some(b)) if b.stamp==stamp=>Action::Pull,
+        _=>Action::Conflict
+    }
+}
+pub fn run(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String,phrase:String,resolution:Option<Resolution>)->Result<SyncResult>{
+    let phrase=Zeroizing::new(phrase);let password=Zeroizing::new(password);
+    if phrase.chars().count()<12||phrase.len()>1024{return Err("Choisissez la même phrase de synchronisation (12 caractères minimum) sur chaque poste.".into())}
+    let (credential,local,stamp,empty)={
+        let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
+        if config.cloud_mode!="nextcloud"{return Err("La synchronisation nécessite une destination Nextcloud.".into())}
+        let mut v=vault.lock().map_err(err)?;
+        let url=cloud::normalize_url(&config.cloud_url)?;
+        let password=if password.is_empty(){v.nextcloud_password(&url,&config.cloud_username)?.to_string()}else{password.to_string()};
+        let c=SavedCredential{url,username:config.cloud_username.clone(),password,quantum_required:config.cloud_quantum_required};
+        let (payload,stamp,empty)=v.sync_capture(&config)?;
+        (c,payload,stamp,empty)
+    };
+    let path=config_path.with_file_name("sync-state-v1.json");
+    let baseline=read_baseline(&path,&credential);
+    let remote=get(&credential)?;
+    let decrypted=remote.as_ref().map(|h|Vault::sync_decrypt(&h.bytes,&phrase)).transpose()?;
+    let same=decrypted.as_ref().is_some_and(|d|d.as_slice()==local.as_slice());
+    let remote_etag=remote.as_ref().map(|h|h.etag.as_str()).unwrap_or("");
+    let mut action=decide(same,empty,&stamp,remote.as_ref().map(|h|h.etag.as_str()),baseline.as_ref());
+    let mut recovery=None;
+    if let Some(r)=resolution{
+        if action!=Action::Conflict||r.local_stamp!=stamp||r.remote_etag!=remote_etag{return Err("La situation a changé ; relancez la comparaison avant de choisir.".into())}
+        action=match r.side.as_str(){"local"=>Action::Push,"remote" if remote.is_some()=>Action::Pull,_=>return Err("Choix de résolution invalide".into())};
+        if action==Action::Push{
+            if let Some(h)=&remote{
+                let mut id=[0u8;16];getrandom::getrandom(&mut id).map_err(err)?;
+                let name=format!("origamishell-sync-conflict-{}.bin",id.iter().map(|b|format!("{b:02x}")).collect::<String>());
+                put(&credential,&name,&h.bytes,None)?;
+                recovery=Some(name);
+            }
+        }
+    }
+    if action==Action::Conflict{return Ok(SyncResult{state:"conflict".into(),message:if remote.is_some(){"Les deux postes ont des données différentes ou ont changé depuis la dernière synchronisation. Choisissez la version à conserver."}else{"La version distante a disparu. Confirmez sa recréation depuis ce poste."}.into(),local_stamp:stamp,remote_etag:remote_etag.into(),recovery:None})}
+    // Check the local revision and the selected account again before applying anything.
+    let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
+    if config.cloud_mode!="nextcloud"||cloud::normalize_url(&config.cloud_url)?!=credential.url||config.cloud_username!=credential.username||config.cloud_quantum_required!=credential.quantum_required{return Err("Destination modifiée ; synchronisation annulée.".into())}
+    let mut v=vault.lock().map_err(err)?;
+    if v.sync_capture(&config)?.1!=stamp{return Err("Des modifications locales sont intervenues ; relancez la synchronisation.".into())}
+    let (new_stamp,etag,state,message)=match action{
+        Action::Equal=>(stamp,remote_etag.to_owned(),"equal","Données identiques : rien à transférer."),
+        Action::Push=>{
+            // Publish a fresh authenticated envelope; verify exact bytes after CAS.
+            let encrypted=Vault::sync_encrypt(&local,&phrase)?;
+            put(&credential,NAME,&encrypted,remote.as_ref().map(|h|h.etag.as_str()))?;
+            let head=get(&credential)?.ok_or("Version publiée introuvable ; relancez la comparaison.")?;
+            if head.bytes!=encrypted{return Err("Version distante modifiée après l’envoi ; relancez la comparaison.".into())}
+            (stamp,head.etag,"pushed","Données locales chiffrées envoyées sur Nextcloud.")
+        }
+        Action::Pull=>{
+            // Re-read to avoid applying a stale resolution.
+            let head=get(&credential)?.ok_or("Version distante disparue.")?;
+            if head.etag!=remote_etag||head.bytes!=remote.as_ref().ok_or("Version distante absente")?.bytes{return Err("Version distante modifiée ; relancez la comparaison.".into())}
+            let (new_stamp,previous)=v.sync_apply(config_path,&config,decrypted.as_ref().ok_or("Contenu distant absent")?)?;
+            recovery=Some(previous.to_string_lossy().into_owned());
+            (new_stamp,head.etag,"pulled","Données Nextcloud appliquées. Le coffre est verrouillé ; l’état local précédent est conservé.")
+        }
+        Action::Conflict=>unreachable!(),
+    };
+    let message=match save_baseline(&path,&credential,new_stamp.clone(),etag.clone()){Ok(())=>message.to_string(),Err(e)=>format!("{message} État local non mémorisé : {e}. Relancez une comparaison.")};
+    Ok(SyncResult{state:state.into(),message,local_stamp:new_stamp,remote_etag:etag,recovery})
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn conditional_and_conflict_decisions(){
+        let base=Baseline{url:String::new(),username:String::new(),stamp:"A".into(),etag:"\"1\"".into()};
+        assert_eq!(decide(false,false,"A",None,None),Action::Push);
+        assert_eq!(decide(false,true,"B",Some("\"2\""),None),Action::Pull);
+        assert_eq!(decide(false,false,"B",Some("\"2\""),None),Action::Conflict);
+        assert_eq!(decide(false,false,"B",Some("\"1\""),Some(&base)),Action::Push);
+        assert_eq!(decide(false,false,"A",Some("\"2\""),Some(&base)),Action::Pull);
+        assert_eq!(decide(false,false,"B",Some("\"2\""),Some(&base)),Action::Conflict);
+        assert_eq!(decide(false,false,"A",None,Some(&base)),Action::Conflict);
+        assert_eq!(decide(true,false,"B",Some("\"2\""),Some(&base)),Action::Equal);
+        assert!(strong_etag("\"abc\""));assert!(!strong_etag("W/\"abc\""));assert!(!strong_etag("*"));assert!(!strong_etag("\"a\r\nb\""));
+    }
+}

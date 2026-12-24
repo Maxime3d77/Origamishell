@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OrigamiShell",
-  "version": "0.7.7",
+  "version": "0.8.0",
   "identifier": "fr.origamishell.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -41,8 +41,8 @@
       "icons/icon.ico"
     ],
     "category": "DeveloperTool",
-    "shortDescription": "Gestionnaire SSH, SFTP et RDP libre",
-    "longDescription": "OrigamiShell — gestion SSH, SFTP, RDP et terminaux Linux et Windows",
+    "shortDescription": "Gestionnaire SSH, SFTP, RDP et VNC libre",
+    "longDescription": "OrigamiShell — gestion SSH, SFTP, RDP, VNC et terminaux Linux et Windows",
     "linux": {
       "deb": {
         "depends": [
@@ -50,7 +50,8 @@
           "xdg-utils",
           "pkexec | policykit-1",
           "libsecret-tools",
-          "freerdp3-x11 | freerdp2-x11"
+          "freerdp3-x11 | freerdp2-x11",
+          "tigervnc-viewer"
         ]
       },
       "rpm": {
@@ -59,6 +60,7 @@
           "xdg-utils",
           "libsecret",
           "freerdp",
+          "tigervnc",
           "polkit"
         ]
       }
