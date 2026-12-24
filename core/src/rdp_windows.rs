@@ -8,8 +8,9 @@ pub fn manual_password(password:String)->Zeroizing<String>{Zeroizing::new(passwo
 pub fn engine_info()->Option<String>{crate::platform::system32().join("mstsc.exe").is_file().then(||"Bureau à distance Windows · mstsc".into())}
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag="type",rename_all="lowercase")]
-pub enum RdpEvent{Exit{code:Option<i32>,diagnostic:Option<String>}}
-type Handle=Arc<Mutex<Child>>;
+pub enum RdpEvent{Exit{code:Option<i32>,diagnostic:Option<String>},Embedded,Waiting{message:String}}
+struct Running{child:Mutex<Child>,viewport:Option<Mutex<Viewport>>}
+type Handle=Arc<Running>;
 #[derive(Default,Clone)]
 pub struct RdpSessions{children:Arc<Mutex<HashMap<String,Handle>>>}
 fn profile(h:&Host,encrypted:Option<&str>)->Result<String>{
@@ -17,7 +18,7 @@ fn profile(h:&Host,encrypted:Option<&str>)->Result<String>{
     crate::quantum::require_rdp_supported(&h.quantum_policy)?;
     if h.protocol!="rdp"{return Err("Profil RDP requis".into())}
     let o=&h.rdp;
-    if o.view_mode=="embedded"{return Err("Le RDP intégré n’est pas encore disponible sous Windows. Utilisez la fenêtre séparée.".into())}
+    if o.view_mode=="embedded"&&(o.fullscreen||o.multimon){return Err("Le RDP intégré ne peut pas utiliser le plein écran ou plusieurs écrans.".into())}
     if !o.share_folder.is_empty(){return Err("Le partage de dossier RDP n’est pas encore pris en charge sous Windows. Videz ce champ.".into())}
     if o.security=="tls"{return Err("Sous Windows, choisissez NLA ou Automatique.".into())}
     let address=if h.address.contains(':'){format!("[{}]",h.address)}else{h.address.clone()};
@@ -56,9 +57,13 @@ fn encrypt_password(password:&str)->Result<Zeroizing<String>>{
     Ok(hex)
 }
 impl RdpSessions{
-    pub fn open(&self,id:String,host:Host,password:Zeroizing<String>,_viewport:Option<Viewport>,output:impl Fn(RdpEvent)+Send+'static)->Result<()>{
+    pub fn open_with_parent(&self,id:String,host:Host,password:Zeroizing<String>,viewport:Option<Viewport>,parent:Option<usize>,output:impl Fn(RdpEvent)+Send+'static)->Result<()>{
         host.validate()?;
         crate::quantum::require_rdp_supported(&host.quantum_policy)?;
+        if id.is_empty()||id.len()>100{return Err("Session RDP invalide.".into())}
+        let embedded=host.rdp.view_mode=="embedded";
+        if embedded && (!viewport.is_some_and(|r|r.valid())||parent.is_none()){return Err("Zone RDP intégrée invalide.".into())}
+        if !embedded&&viewport.is_some(){return Err("Le profil n’est pas en mode intégré.".into())}
         let encrypted=if host.credential_id.is_empty(){None}else{
             if password.is_empty(){return Err("Mot de passe RDP vide dans le coffre".into())}
             Some(encrypt_password(&password)?)
@@ -75,15 +80,50 @@ impl RdpSessions{
         file.write_all(&[0xff,0xfe]).map_err(err)?;
         for c in text.encode_utf16(){file.write_all(&c.to_le_bytes()).map_err(err)?} file.sync_all().map_err(err)?;drop(file);
         let mut cmd=Command::new(exe);cmd.arg(&path);if encrypted.is_none(){cmd.arg("/prompt");}if host.rdp.admin_session{cmd.arg("/admin");}
-        let child=Arc::new(Mutex::new(cmd.spawn().map_err(err)?));map.insert(id.clone(),child.clone());drop(map);
+        let child=cmd.spawn().map_err(err)?;let pid=child.id();
+        let running=Arc::new(Running{child:Mutex::new(child),viewport:viewport.map(Mutex::new)});
+        map.insert(id.clone(),running.clone());drop(map);
         let children=self.children.clone();
-        std::thread::spawn(move||{let _dir=dir;let code=loop{let status=child.lock().ok().and_then(|mut c|c.try_wait().ok());match status{Some(Some(s))=>break s.code(),None=>break None,_=>std::thread::sleep(Duration::from_millis(250))}};if let Ok(mut m)=children.lock(){if m.get(&id).is_some_and(|c|Arc::ptr_eq(c,&child)){m.remove(&id);}}
-            output(RdpEvent::Exit{code,diagnostic:Some("Client Bureau à distance Windows fermé.".into())});
+        std::thread::spawn(move||{
+            let _dir=dir;
+            let mut diagnostic=Some("Client Bureau à distance Windows fermé.".to_string());
+            let mut display=if embedded{
+                match crate::rdp_embed::Embedded::new(parent.unwrap_or_default(),pid){
+                    Ok(e)=>Some(e),
+                    Err(e)=>{diagnostic=Some(e);if let Ok(mut c)=running.child.lock(){let _=c.kill();}None}
+                }
+            }else{None};
+            let started=std::time::Instant::now();let mut warned=false;let mut attached=false;
+            let code=loop{
+                let status=running.child.lock().ok().and_then(|mut c|c.try_wait().ok());
+                match status{Some(Some(s))=>break s.code(),None=>break None,_=>{}}
+                if let (Some(display),Some(viewport))=(&mut display,&running.viewport){
+                    let rect=viewport.lock().ok().map(|r|*r);
+                    if let Some(rect)=rect{
+                        match display.update(rect){
+                            Ok(true)=>{attached=true;output(RdpEvent::Embedded)},
+                            Ok(false)=>{},
+                            Err(e)=>{diagnostic=Some(e);if let Ok(mut c)=running.child.lock(){let _=c.kill();let _=c.wait();}break Some(1)}
+                        }
+                    }
+                }
+                if embedded&&!attached&&!warned&&started.elapsed()>Duration::from_secs(45){
+                    warned=true;output(RdpEvent::Waiting{message:"Windows n’a pas encore présenté le bureau à intégrer. Vérifiez les invites d’authentification avec Alt+Tab ; si la fenêtre distante reste indépendante, utilisez le mode séparé.".into()});
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            if let Ok(mut m)=children.lock(){if m.get(&id).is_some_and(|c|Arc::ptr_eq(c,&running)){m.remove(&id);}}
+            output(RdpEvent::Exit{code,diagnostic});
         });Ok(())
     }
-    pub fn viewport(&self,_id:&str,_rect:Viewport)->Result<()>{Err("Le RDP intégré n’est pas disponible sous Windows.".into())}
-    pub fn close(&self,id:&str)->Result<()>{if let Some(c)=self.children.lock().map_err(err)?.remove(id){let mut c=c.lock().map_err(err)?;let _=c.kill();}Ok(())}
-    pub fn close_all(&self){if let Ok(mut m)=self.children.lock(){for (_,c) in m.drain(){if let Ok(mut c)=c.lock(){let _=c.kill();}}}}
+    pub fn viewport(&self,id:&str,rect:Viewport)->Result<()>{
+        if !rect.valid(){return Err("Zone RDP intégrée invalide.".into())}
+        let running=self.children.lock().map_err(err)?.get(id).cloned().ok_or("Session RDP fermée.")?;
+        let viewport=running.viewport.as_ref().ok_or("La session RDP utilise une fenêtre séparée.")?;
+        *viewport.lock().map_err(err)?=rect;Ok(())
+    }
+    pub fn close(&self,id:&str)->Result<()>{if let Some(c)=self.children.lock().map_err(err)?.remove(id){let mut c=c.child.lock().map_err(err)?;let _=c.kill();}Ok(())}
+    pub fn close_all(&self){if let Ok(mut m)=self.children.lock(){for (_,c) in m.drain(){if let Ok(mut c)=c.child.lock(){let _=c.kill();}}}}
     pub fn is_empty(&self)->Result<bool>{Ok(self.children.lock().map_err(err)?.is_empty())}
 }
 

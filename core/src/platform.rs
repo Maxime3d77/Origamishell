@@ -3,13 +3,15 @@ use std::{fs, path::{Path,PathBuf}, process::Command, io};
 #[cfg(unix)] use std::os::unix::fs::{OpenOptionsExt,PermissionsExt};
 pub fn home()->Option<PathBuf>{std::env::var_os(if cfg!(windows){"USERPROFILE"}else{"HOME"}).map(PathBuf::from).filter(|p|p.is_absolute())}
 #[cfg(windows)] pub fn system32()->PathBuf{std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p|p.is_absolute()).unwrap_or_else(||PathBuf::from(r"C:\Windows")).join("System32")}
-pub fn ssh_tool(name:&str)->PathBuf{
-    #[cfg(windows)] {system32().join("OpenSSH").join(format!("{name}.exe"))}
-    #[cfg(not(windows))] {Path::new("/usr/bin").join(name)}
+#[cfg(windows)]
+fn bundled_ssh_dir()->Option<PathBuf>{
+    let exe=std::env::current_exe().ok()?;
+    let dir=exe.parent()?.join("openssh");
+    ["ssh.exe","sftp.exe","ssh-keygen.exe"].iter().all(|n|dir.join(n).is_file()).then_some(dir)
 }
-pub fn curl()->Command{
-    #[cfg(windows)] {use std::os::windows::process::CommandExt;let mut c=Command::new(system32().join("curl.exe"));c.creation_flags(0x08000000);c}
-    #[cfg(not(windows))] {Command::new("/usr/bin/curl")}
+pub fn ssh_tool(name:&str)->PathBuf{
+    #[cfg(windows)] {bundled_ssh_dir().unwrap_or_else(||system32().join("OpenSSH")).join(format!("{name}.exe"))}
+    #[cfg(not(windows))] {Path::new("/usr/bin").join(name)}
 }
 pub fn null_device()->&'static str{if cfg!(windows){"NUL"}else{"/dev/null"}}
 pub fn private_dir(path:&Path)->io::Result<()>{
@@ -104,35 +106,22 @@ pub struct DependencyStatus {
 pub fn dependencies()->Vec<DependencyStatus>{
     let mut list=Vec::new();
     let mut add=|name,feature,available,action|list.push(DependencyStatus{name,feature,available,action});
-    add("OpenSSH","SSH/SFTP manuel",["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),if cfg!(windows){"openssh"}else{"linux"});
+    #[cfg(windows)]
+    add("OpenSSH Client",if bundled_ssh_dir().is_some(){"Inclus avec OrigamiShell · SSH/SFTP manuel"}else{"SSH/SFTP manuel (client système en développement)"},["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),"windows_install");
+    #[cfg(not(windows))]
+    add("OpenSSH","SSH/SFTP manuel",["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),"linux");
+    add("TLS natif · Rustls","HTTPS / Nextcloud / mises à jour · ML-KEM",true,"");
     #[cfg(windows)] {
         add("Moteur SSH natif","SSH/SFTP avec le coffre",true,"");
         add("Gestionnaire d’identifiants","Déverrouillage local",true,"");
-        add("curl","Nextcloud et mises à jour",system32().join("curl.exe").is_file(),"windows");
         add("Bureau à distance (mstsc)","RDP",crate::rdp::engine_info().is_some(),"windows");
         add("Windows PowerShell","Terminal local",system32().join("WindowsPowerShell").join("v1.0").join("powershell.exe").is_file(),"windows");
     }
     #[cfg(not(windows))] {
-        add("curl","Nextcloud et mises à jour",Path::new("/usr/bin/curl").is_file(),"linux");
         add("FreeRDP","RDP",["/usr/bin/xfreerdp3","/usr/bin/xfreerdp"].iter().any(|p|Path::new(p).is_file()),"linux");
         add("secret-tool","Déverrouillage local (service de trousseau requis)",Path::new("/usr/bin/secret-tool").is_file(),"linux");
         add("xdg-open","SSO dans le navigateur",Path::new("/usr/bin/xdg-open").is_file(),"linux");
         add("pkexec","Mise à jour des paquets système",Path::new("/usr/bin/pkexec").is_file(),"linux");
     }
     list
-}
-/// Only a fixed Microsoft client capability can be requested; no arbitrary commands.
-pub fn install_openssh_client()->crate::Result<()>{
-    #[cfg(windows)] {
-        use std::{os::windows::ffi::OsStrExt,ffi::OsStr,ptr};
-        let wide=|s:&OsStr|s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-        let exe=system32().join("WindowsPowerShell").join("v1.0").join("powershell.exe");
-        if !exe.is_file(){return Err("Windows PowerShell introuvable".into())}
-        let verb=wide(OsStr::new("runas"));
-        let exe=wide(exe.as_os_str());
-        let params=wide(OsStr::new("-NoProfile -NonInteractive -Command \"Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0 -ErrorAction Stop\""));
-        let result=unsafe{windows_sys::Win32::UI::Shell::ShellExecuteW(ptr::null_mut(),verb.as_ptr(),exe.as_ptr(),params.as_ptr(),ptr::null(),1)};
-        if result as usize>32{Ok(())}else{Err("Installation OpenSSH non lancée (autorisation refusée ou erreur Windows).".into())}
-    }
-    #[cfg(not(windows))] {Err("Cette action est spécifique à Windows.".into())}
 }

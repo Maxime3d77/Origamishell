@@ -6,3 +6,5 @@ dist/
 *.rpm
 *.sig
 .env
+
+/src-tauri/vendor/openssh/

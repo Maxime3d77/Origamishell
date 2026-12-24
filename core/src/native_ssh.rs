@@ -99,9 +99,10 @@ impl Connection{
                 }
                 Credential::Key(key)=>key_auth(&mut handle,&host.username,&key,None).await,
                 Credential::ProtectedKey(key,phrase)=>key_auth(&mut handle,&host.username,&key,Some(&phrase)).await,
+                #[cfg(windows)] Credential::Agent=>agent_auth(&mut handle,&host.username).await,
             }
         }).await.map_err(|_|"Délai d’authentification SSH dépassé")??;
-        if !auth.success(){let _=handle.disconnect(Disconnect::ByApplication,"Authentication refused","").await;return Err("Authentification SSH refusée : vérifiez le compte du coffre et les autorisations du serveur.".into())}
+        if !auth.success(){let _=handle.disconnect(Disconnect::ByApplication,"Authentication refused","").await;return Err("Authentification SSH refusée : vérifiez les identifiants et les autorisations du serveur.".into())}
         Ok(Arc::new(Self{handle,negotiated}))
     }
     async fn channel(&self)->Result<NativeChannel>{
@@ -133,8 +134,28 @@ impl Connection{
     }
     async fn disconnect(&self){let _=timeout(Duration::from_secs(3),self.handle.disconnect(Disconnect::ByApplication,"OrigamiShell","")).await;}
 }
+#[cfg(windows)]
+async fn agent_auth(handle:&mut client::Handle<Handler>,user:&str)->Result<russh::client::AuthResult>{
+    use russh::keys::agent::{AgentIdentity,client::AgentClient};
+    let mut agent=AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await
+        .map_err(|_|"Agent OpenSSH Windows indisponible. Utilisez un mot de passe ou une clé locale.")?;
+    // Honor destination constraints; do not forward the agent.
+    let binding=handle.agent_session_binding().ok_or("Liaison SSH agent indisponible.")?;
+    agent.bind_session(binding,false).await.map_err(|_|"L’agent n’accepte pas la liaison de session sécurisée.")?;
+    let identities=agent.request_identities().await.map_err(|_|"Impossible de lire les identités de l’agent SSH.")?;
+    let hash=handle.best_supported_rsa_hash().await.map_err(err)?.flatten();
+    for identity in identities.into_iter().take(6){
+        let result=match identity{
+            AgentIdentity::PublicKey{key,..}=>handle.authenticate_publickey_with(user,key,hash,&mut agent).await,
+            AgentIdentity::Certificate{certificate,..}=>handle.authenticate_certificate_with(user,certificate,hash,&mut agent).await,
+        }.map_err(|_|"Authentification par l’agent SSH impossible.")?;
+        if result.success(){return Ok(result)}
+        if matches!(result,russh::client::AuthResult::Failure{partial_success:true,..}){return Err("Le serveur demande une authentification supplémentaire. Utilisez OpenSSH avancé.".into())}
+    }
+    Err("Aucune identité de l’agent SSH acceptée.".into())
+}
 async fn key_auth(handle:&mut client::Handle<Handler>,user:&str,key:&str,passphrase:Option<&str>)->Result<russh::client::AuthResult>{
-    let parsed=russh::keys::decode_secret_key(key,passphrase).map_err(|_|"Clé SSH invalide ou phrase secrète incorrecte. Vérifiez le coffre.".to_string())?;
+    let parsed=russh::keys::decode_secret_key(key,passphrase).map_err(|_|"Clé SSH invalide ou phrase secrète incorrecte.".to_string())?;
     let hash=handle.best_supported_rsa_hash().await.map_err(err)?.flatten();
     handle.authenticate_publickey(user.to_owned(),PrivateKeyWithHashAlg::new(Arc::new(parsed),hash)).await.map_err(|_|"Authentification SSH par clé impossible".into())
 }

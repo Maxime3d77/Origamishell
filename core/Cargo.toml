@@ -1,6 +1,6 @@
 [package]
 name = "origamishell-core"
-version = "0.7.5"
+version = "0.7.6"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -21,6 +21,9 @@ bytes = "1"
 sha2 = "0.10"
 roxmltree = "0.20"
 ssh-key = { version = "0.6.7", features = ["encryption"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 x11rb = "0.13"
@@ -28,10 +31,11 @@ png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "kex-sntrup", "key-rsa", "key-ecdsa", "key-encryption", "hash-sha1"] }
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_Security_Cryptography","Win32_Graphics_Gdi","Win32_System_LibraryLoader"] }
 winreg = "0.56"
 keyring = { version = "3", features = ["windows-native"] }
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rand = "0.10"
 russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "kex-sntrup", "key-rsa", "key-ecdsa", "key-encryption", "hash-sha1"] }

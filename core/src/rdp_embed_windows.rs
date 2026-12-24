@@ -1,3 +1,203 @@
+//! Native Win32 viewport for the mstsc window owned by the session we launched.
+//! Never adopt an unrelated RDP window, credential prompt, or arbitrary HWND.
+//! Windows may reject cross-process parenting (integrity level/DPI policy);
+//! failures are surfaced so the user can reconnect in separate-window mode.
+use crate::{err,Result};
 use serde::Deserialize;
-#[derive(Clone, Copy, Debug, Deserialize)]
+use std::ptr::null_mut;
+use windows_sys::core::BOOL;
+use windows_sys::Win32::{Foundation::{HWND,LPARAM,RECT,GetLastError,SetLastError},
+    UI::WindowsAndMessaging::*};
+
+#[derive(Clone,Copy,Debug,Deserialize,PartialEq,Eq)]
 pub struct Viewport {pub x:i32,pub y:i32,pub width:u16,pub height:u16,pub visible:bool}
+impl Viewport{
+    pub(crate) fn valid(self)->bool{self.x>=0&&self.y>=0&&self.x<=32767&&self.y<=32767&&self.width>0&&self.height>0&&self.width<=8192&&self.height<=8192}
+    fn clip(mut self,bounds:RECT,minimized:bool)->Self{
+        let width=(bounds.right-bounds.left-self.x).max(0);
+        let height=(bounds.bottom-bounds.top-self.y).max(0);
+        if width==0||height==0||minimized{self.visible=false;}
+        if self.visible{self.width=self.width.min(width.min(8192) as u16);self.height=self.height.min(height.min(8192) as u16);}
+        self
+    }
+}
+fn owns(hwnd:HWND,pid:u32)->bool{
+    let mut actual=0;
+    !hwnd.is_null()&&unsafe{IsWindow(hwnd)!=0&&GetWindowThreadProcessId(hwnd,&mut actual)!=0&&actual==pid}
+}
+fn main_class(hwnd:HWND)->bool{
+    let mut class=[0u16;128];
+    let len=unsafe{GetClassNameW(hwnd,class.as_mut_ptr(),class.len() as i32)};
+    len>0&&String::from_utf16_lossy(&class[..len as usize]).eq_ignore_ascii_case("TscShellContainerClass")
+}
+struct Search{pid:u32,found:HWND}
+unsafe extern "system" fn enumerate(hwnd:HWND,p:LPARAM)->BOOL{
+    let search=unsafe{&mut *(p as *mut Search)};
+    if owns(hwnd,search.pid)&&main_class(hwnd)&&unsafe{IsWindowVisible(hwnd)!=0&&GetWindow(hwnd,GW_OWNER).is_null()}{
+        search.found=hwnd;0
+    }else{1}
+}
+fn find_mstsc(pid:u32)->HWND{
+    let mut search=Search{pid,found:null_mut()};
+    unsafe{EnumWindows(Some(enumerate),(&mut search as *mut Search) as LPARAM)};
+    search.found
+}
+fn set_long(hwnd:HWND,index:i32,value:isize)->Result<isize>{
+    unsafe{SetLastError(0);let old=SetWindowLongPtrW(hwnd,index,value);
+        if old==0&&GetLastError()!=0{return Err(format!("Modification de fenêtre RDP refusée : {}",std::io::Error::last_os_error()))}
+        Ok(old)
+    }
+}
+fn attach_owned(child:HWND,parent:HWND,pid:u32)->Result<()> {
+    // Revalidate both handles immediately before mutation; HWNDs may be recycled.
+    if !owns(parent,std::process::id())||!owns(child,pid)||child==parent {
+        return Err("Fenêtre RDP ou parent invalide.".into())
+    }
+    unsafe{
+        let style=GetWindowLongPtrW(child,GWL_STYLE);
+        let exstyle=GetWindowLongPtrW(child,GWL_EXSTYLE);
+        let remove=(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX) as isize;
+        let new_style=(style&!remove)|(WS_CHILD|WS_CLIPSIBLINGS) as isize;
+        let new_ex=exstyle&!((WS_EX_APPWINDOW|WS_EX_TOPMOST|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE) as isize);
+        set_long(child,GWL_STYLE,new_style)?;
+        if let Err(e)=set_long(child,GWL_EXSTYLE,new_ex){let _=set_long(child,GWL_STYLE,style);return Err(e)}
+        SetLastError(0);
+        let result=SetParent(child,parent);
+        if (result.is_null()&&GetLastError()!=0)||GetParent(child)!=parent {
+            let code=std::io::Error::last_os_error();
+            let _=set_long(child,GWL_STYLE,style);let _=set_long(child,GWL_EXSTYLE,exstyle);
+            return Err(format!("Windows refuse l’intégration de cette fenêtre RDP : {code}. Utilisez le mode séparé."))
+        }
+        // Recompute non-client dimensions after removing the frame.
+        if SetWindowPos(child,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS)==0{
+            return Err(format!("Impossible d’adapter la fenêtre RDP : {}",std::io::Error::last_os_error()))
+        }
+    }
+    Ok(())
+}
+pub(crate) struct Embedded{parent:HWND,pid:u32,child:HWND,last:Option<Viewport>}
+impl Embedded{
+    pub(crate) fn new(parent:usize,pid:u32)->Result<Self>{
+        let parent=parent as HWND;
+        if !owns(parent,std::process::id()){return Err("Fenêtre principale Windows introuvable.".into())}
+        Ok(Self{parent,pid,child:null_mut(),last:None})
+    }
+    /// Called only on the session worker. True means a new viewport was attached.
+    pub(crate) fn update(&mut self,rect:Viewport)->Result<bool>{
+        if !rect.valid(){return Err("Zone RDP intégrée invalide.".into())}
+        if !owns(self.parent,std::process::id()){return Err("Fenêtre principale fermée.".into())}
+        if !owns(self.child,self.pid)||unsafe{GetParent(self.child)!=self.parent}{self.child=null_mut();self.last=None;}
+        let mut attached=false;
+        if self.child.is_null(){
+            let hwnd=find_mstsc(self.pid);
+            if hwnd.is_null(){return Ok(false)} // Credentials/certificate prompts remain native windows.
+            attach_owned(hwnd,self.parent,self.pid)?;
+            self.child=hwnd;attached=true;
+        }
+        let mut bounds=RECT::default();
+        if unsafe{GetClientRect(self.parent,&mut bounds)}==0{return Err(err(std::io::Error::last_os_error()))}
+        let rect=rect.clip(bounds,unsafe{IsIconic(self.parent)!=0});
+        if self.last!=Some(rect){
+            // Do not activate RDP on tab switch/dialog close. A click gives it focus.
+            if rect.visible{
+                if unsafe{SetWindowPos(self.child,HWND_TOP,rect.x,rect.y,i32::from(rect.width),i32::from(rect.height),SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS|SWP_SHOWWINDOW)}==0{
+                    return Err(err(std::io::Error::last_os_error()))
+                }
+            }else{
+                unsafe{ShowWindowAsync(self.child,SW_HIDE);}
+            }
+            self.last=Some(rect);
+        }
+        // Reassert hiding if mstsc itself remaps while the tab/dialog is not visible.
+        if !rect.visible&&unsafe{IsWindowVisible(self.child)!=0}{unsafe{ShowWindowAsync(self.child,SW_HIDE);}}
+        Ok(attached)
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn viewport_bounds_and_clipping(){
+        let r=Viewport{x:20,y:30,width:800,height:600,visible:true};
+        assert!(r.valid());
+        assert!(!Viewport{x:-1,..r}.valid());
+        let bounds=RECT{left:0,top:0,right:500,bottom:400};
+        let clipped=r.clip(bounds,false);
+        assert_eq!((clipped.width,clipped.height),(480,370));
+        assert!(!r.clip(bounds,true).visible);
+    }
+    #[test]fn real_win32_parenting_and_owner_guard(){
+        // Real Win32 windows, without a remote server or credentials.
+        let class:Vec<u16>="STATIC".encode_utf16().chain(Some(0)).collect();
+        unsafe{
+            let parent=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),WS_OVERLAPPEDWINDOW,0,0,640,480,null_mut(),null_mut(),null_mut(),null_mut());
+            assert!(!parent.is_null());
+            let child=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),WS_OVERLAPPEDWINDOW,0,0,320,240,null_mut(),null_mut(),null_mut(),null_mut());
+            assert!(!child.is_null());
+            assert!(attach_owned(child,parent,std::process::id().wrapping_add(1)).is_err());
+            attach_owned(child,parent,std::process::id()).unwrap();
+            assert_eq!(GetParent(child),parent);
+            assert_ne!(GetWindowLongPtrW(child,GWL_STYLE)&WS_CHILD as isize,0);
+            assert_eq!(GetWindowLongPtrW(child,GWL_STYLE)&WS_CAPTION as isize,0);
+            DestroyWindow(child);DestroyWindow(parent);
+        }
+    }
+    // This ignored fixture is started explicitly by the following test, so the
+    // real Windows cross-process behavior is verified without a real RDP server.
+    #[test] #[ignore]
+    fn mstsc_window_fixture(){
+        if std::env::var("ORIGAMISHELL_RDP_FIXTURE").as_deref()!=Ok("1"){return}
+        let class:Vec<u16>="TscShellContainerClass".encode_utf16().chain(Some(0)).collect();
+        unsafe{
+            let instance=windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null_mut());
+            let mut wc=WNDCLASSW::default();wc.hInstance=instance;wc.lpfnWndProc=Some(DefWindowProcW);wc.lpszClassName=class.as_ptr();
+            assert_ne!(RegisterClassW(&wc),0);
+            let hwnd=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),WS_OVERLAPPEDWINDOW|WS_VISIBLE,100,100,400,300,null_mut(),null_mut(),instance,null_mut());
+            assert!(!hwnd.is_null());
+            let started=std::time::Instant::now();
+            let mut message=MSG::default();
+            while started.elapsed()<std::time::Duration::from_secs(30)&&IsWindow(hwnd)!=0{
+                while PeekMessageW(&mut message,null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&message);DispatchMessageW(&message);}
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if IsWindow(hwnd)!=0{DestroyWindow(hwnd);}
+        }
+    }
+    #[test]
+    fn cross_process_viewport_resize_and_hide(){
+        use std::{process::{Command,Child,Stdio},time::{Duration,Instant}};
+        struct Guard{child:Child,parent:HWND}
+        impl Drop for Guard{fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();unsafe{DestroyWindow(self.parent);}}}
+        let class:Vec<u16>="STATIC".encode_utf16().chain(Some(0)).collect();
+        let parent=unsafe{CreateWindowExW(0,class.as_ptr(),class.as_ptr(),WS_POPUP|WS_VISIBLE,0,0,640,480,null_mut(),null_mut(),null_mut(),null_mut())};
+        assert!(!parent.is_null());
+        let child=Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored","--exact","rdp_embed::tests::mstsc_window_fixture"])
+            .env("ORIGAMISHELL_RDP_FIXTURE","1").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let guard=Guard{child,parent};
+        let mut viewport=Embedded::new(parent as usize,guard.child.id()).unwrap();
+        let mut rect=Viewport{x:30,y:20,width:350,height:240,visible:true};
+        let started=Instant::now();
+        while !viewport.update(rect).unwrap(){
+            assert!(started.elapsed()<Duration::from_secs(10),"la fenêtre fixture mstsc n’a pas été détectée");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(owns(viewport.child,guard.child.id()));
+        assert_eq!(unsafe{GetParent(viewport.child)},parent);
+        rect.visible=false;viewport.update(rect).unwrap();
+        let started=Instant::now();
+        while unsafe{IsWindowVisible(viewport.child)}!=0{
+            assert!(started.elapsed()<Duration::from_secs(3));std::thread::sleep(Duration::from_millis(30));
+        }
+        rect.visible=true;rect.width=280;rect.height=200;viewport.update(rect).unwrap();
+        let started=Instant::now();
+        loop{
+            let mut size=RECT::default();
+            unsafe{GetClientRect(viewport.child,&mut size);}
+            if unsafe{IsWindowVisible(viewport.child)}!=0&&size.right==280&&size.bottom==200{break}
+            assert!(started.elapsed()<Duration::from_secs(3),"le viewport ne s’est pas redimensionné");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+}

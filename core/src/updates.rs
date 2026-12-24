@@ -3,7 +3,7 @@
 use crate::{err,Result};
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{fs::{self,File},io::Read,path::{Path,PathBuf},process::{Command,Stdio},time::Duration};
+use std::{fs::{self,File},io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},time::{Duration,Instant}};
 #[cfg(unix)] use std::os::unix::fs::{MetadataExt,PermissionsExt};
 const REPO:&str="https://github.com/Maxime3d77/Origamishell";
 const API:&str="https://api.github.com/repos/Maxime3d77/Origamishell/releases?per_page=30";
@@ -78,17 +78,12 @@ fn select(json:&[u8],current:&str,kind:Option<&str>)->Result<Option<Release>>{
     }
     Ok(best.map(|(_,r)|r))
 }
-fn curl()->Command{
-    let mut c=crate::platform::curl();
-    // Ignore .curlrc. Enforce HTTPS and the system TLS trust store.
-    c.args(["-q","--fail","--silent","--show-error","--proto","=https","--proto-redir","=https","--connect-timeout","10","--user-agent","OrigamiShell-Updater"]);
-    c
-}
 fn latest(kind:Option<&str>)->Result<Option<Release>>{
     if std::env::consts::ARCH!="x86_64"{return Err("Les paquets GitHub actuels ciblent x86_64".into())}
-    let out=curl().args(["--max-time","25","--max-filesize",&MAX_JSON.to_string(),"--header","Accept: application/vnd.github+json","--url",API]).output().map_err(|e|format!("Vérification GitHub impossible (curl requis) : {e}"))?;
-    if !out.status.success(){return Err("GitHub indisponible ou limite API atteinte. Réessayez plus tard.".into())}
-    select(&out.stdout,CURRENT,kind)
+    let client=crate::http::client(false,Duration::from_secs(25),false)?;
+    let response=client.get(API).header("Accept","application/vnd.github+json").send().map_err(|e|crate::http::send_error(e,false))?;
+    if !response.status().is_success(){return Err("GitHub indisponible ou limite API atteinte. Réessayez plus tard.".into())}
+    select(&crate::http::read_bounded(response,MAX_JSON)?,CURRENT,kind)
 }
 #[cfg(unix)]
 fn uid()->Result<u32>{
@@ -191,20 +186,25 @@ fn verify(path:&Path,asset:&Asset)->Result<()>{
     Ok(())
 }
 fn download(asset:&Asset,tmp:&Path,mut progress:impl FnMut(Progress)->bool)->Result<()>{
-    let mut child=curl().args(["--location","--max-redirs","4","--max-time","900","--max-filesize",&asset.size.to_string(),"--output"])
-        .arg(tmp).arg("--url").arg(&asset.url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(err)?;
+    let client=crate::http::client(false,Duration::from_secs(30),true)?;
+    let deadline=Instant::now()+Duration::from_secs(900);
+    let mut response=client.get(&asset.url).send().map_err(|e|crate::http::send_error(e,false))?;
+    if !response.status().is_success()||response.content_length().is_some_and(|n|n!=asset.size){return Err("Réponse de téléchargement GitHub invalide.".into())}
+    let mut file=fs::OpenOptions::new().write(true).truncate(true).open(tmp).map_err(err)?;
+    let mut buf=[0u8;65536];let mut bytes=0u64;let mut last=Instant::now()-Duration::from_secs(1);
     loop{
-        let bytes=fs::metadata(tmp).map(|m|m.len()).unwrap_or_default();
-        if bytes>asset.size||!progress(Progress{phase:"download",bytes,total:asset.size}){
-            let _=child.kill();let _=child.wait();
-            return Err("Téléchargement annulé ou taille dépassée".into())
+        if Instant::now()>deadline{return Err("Délai de téléchargement GitHub dépassé.".into())}
+        if last.elapsed()>=Duration::from_millis(150){
+            if !progress(Progress{phase:"download",bytes,total:asset.size}){return Err("Téléchargement annulé".into())}
+            last=Instant::now();
         }
-        if let Some(status)=child.try_wait().map_err(err)?{
-            if !status.success(){return Err("Téléchargement GitHub interrompu".into())}
-            break
-        }
-        std::thread::sleep(Duration::from_millis(150));
+        let n=response.read(&mut buf).map_err(|_|"Téléchargement GitHub interrompu.")?;
+        if n==0{break}
+        bytes+=n as u64;
+        if bytes>asset.size{return Err("Téléchargement trop volumineux.".into())}
+        file.write_all(&buf[..n]).map_err(err)?;
     }
+    file.sync_all().map_err(err)?;
     if !progress(Progress{phase:"verify",bytes:asset.size,total:asset.size}){return Err("Téléchargement annulé".into())}
     verify(tmp,asset)
 }

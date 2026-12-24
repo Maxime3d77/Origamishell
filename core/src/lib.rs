@@ -137,6 +137,37 @@ pub fn save_config(path: &Path, config: &Config) -> Result<()> {
 pub enum Mode { Ssh, Sftp, Local }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool, #[serde(default)] pub trusted_fingerprint: String }
+/// Ephemeral manual native SSH auth, transported only over the local IPC channel.
+#[derive(Deserialize,zeroize::Zeroize,zeroize::ZeroizeOnDrop)]
+pub struct ManualCredential { kind:String, #[serde(default)] value:String, #[serde(default)] key_path:String }
+impl ManualCredential {
+    #[cfg(windows)]
+    pub fn into_credential(mut self,host:&Host)->Result<auth::Credential>{
+        use zeroize::Zeroizing;
+        host.validate()?;
+        if self.value.len()>4096||self.value.contains('\0'){return Err("Identifiant SSH manuel invalide.".into())}
+        match self.kind.as_str(){
+            "password" if !self.value.is_empty() => Ok(auth::Credential::Password(Zeroizing::new(std::mem::take(&mut self.value)))),
+            "agent" if self.value.is_empty()=>Ok(auth::Credential::Agent),
+            "key"=>{
+                let path=std::path::Path::new(if self.key_path.is_empty(){&host.identity}else{&self.key_path});
+                platform::validate_local_path(path)?;
+                let file=fs::File::open(path).map_err(|_|"Impossible d’ouvrir la clé SSH locale.")?;
+                let meta=file.metadata().map_err(err)?;
+                if !meta.is_file()||meta.len()>1024*1024{return Err("Clé SSH locale invalide.".into())}
+                let mut key=Zeroizing::new(String::new());
+                file.take(1024*1024+1).read_to_string(&mut key).map_err(|_|"Impossible de lire la clé SSH locale.")?;
+                if key.is_empty()||key.len()>1024*1024{return Err("Clé SSH locale invalide.".into())}
+                if self.value.is_empty(){Ok(auth::Credential::Key(key))}
+                else{Ok(auth::Credential::ProtectedKey(key,Zeroizing::new(std::mem::take(&mut self.value))))}
+            }
+            _=>Err("Mode d’authentification manuelle SSH invalide.".into())
+        }
+    }
+    #[cfg(not(windows))]
+    pub fn into_credential(self,_host:&Host)->Result<auth::Credential>{Err("Le mode manuel natif est réservé à Windows.".into())}
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TerminalEvent { Security { algorithm:String, hybrid:bool }, Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
@@ -160,7 +191,7 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
             if host.protocol != "ssh" { return Err("Profil SSH requis".into()); }
             let ssh = matches!(req.mode, Mode::Ssh);
             let exe=platform::ssh_tool(if ssh {"ssh"}else{"sftp"});
-            if !exe.is_file(){return Err("Client OpenSSH introuvable. Sous Windows, activez Client OpenSSH dans les fonctionnalités facultatives.".into())}
+            if !exe.is_file(){return Err("Client OpenSSH introuvable. Sous Windows, réinstallez OrigamiShell depuis le setup complet.".into())}
             let mut c = CommandBuilder::new(exe);
             if let Some(kex)=quantum::openssh_option(&host.quantum_policy)?{c.arg("-o");c.arg(kex);}
             if ssh {
@@ -184,6 +215,7 @@ fn command(req: &SessionRequest, remote: Option<&remote::RemoteControl>, auth: O
                 if host.tmux { c.arg(tmux_command(&host.id)); }
             }
             else {
+                #[cfg(windows)] {c.arg("-S");c.arg(platform::ssh_tool("ssh"));}
                 let address = if host.address.contains(':') { format!("[{}]", host.address) } else { host.address.clone() };
                 c.arg(format!("{}@{}", host.username, address));
             }
@@ -212,7 +244,7 @@ impl Sessions {
     }
     pub fn open_with_credential(&self, req: SessionRequest, credential: Option<auth::Credential>, sink: impl Fn(TerminalEvent) + Send + 'static) -> Result<()> {
         #[cfg(any(windows,test))]
-        if !matches!(req.mode,Mode::Local)&&!req.manual_auth&&req.host.as_ref().is_some_and(|h|!h.credential_id.is_empty()){
+        if !matches!(req.mode,Mode::Local)&&(credential.is_some()||(!req.manual_auth&&req.host.as_ref().is_some_and(|h|!h.credential_id.is_empty()))){
             if self.inner.lock().map_err(err)?.contains_key(&req.id){return Err("Session déjà ouverte".into())}
             return self.native.open(req,credential.ok_or("Compte du coffre indisponible")?,sink);
         }
@@ -362,6 +394,7 @@ pub mod updates;
 pub mod auth;
 
 pub mod cloud;
+mod http;
 
 #[cfg_attr(windows,path="keyring_windows.rs")]
 pub mod keyring;

@@ -163,3 +163,11 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - [ ] RDP Windows : pas de redirection par défaut ; tester un lecteur dédié D, confirmation à chaque connexion ; vérifier partage selon politique du serveur, refuser wildcard/lettres dupliquées.
 - [ ] SFTP : Parcourir vers un autre lecteur et transférer dans les deux sens.
 - Tests automatiques : validation des lettres de lecteur côté Rust/JS, profil .rdp Windows, absence de partage par défaut. Les tests de recette système restent à réaliser.
+
+## 0.7.6-alpha — validation
+- TLS : serveur local Rustls avec CA de test, vérification de X25519MLKEM768 réellement négocié, refus du serveur X25519 classique en mode strict, repli en mode compatible, refus du certificat non approuvé. Pas de curl.
+- RDP Windows : test Win32 réel, contrôle de propriété PID, rattachement d’une fenêtre de processus fixture, masquage/réaffichage et redimensionnement. La fixture n’est pas un serveur RDP.
+- CI Windows : vérifier installation silencieuse du NSIS, ssh.exe/sftp.exe/ssh-keygen.exe privés, absence de sshd.exe, ML-KEM disponible. Installer WebView2 hors ligne si absent.
+- [ ] Recette sur Windows 10 et 11 : RDP intégré vers Windows Server/xrdp, NLA, certificat, taille à 100/150 % DPI, clavier/souris, presse-papiers, plusieurs onglets, masquage d’une modale, bascule séparée, audio et redirections.
+- [ ] SSH manuel password/clé protégée/agent sur Windows : terminal, SFTP graphique, édition, supervision, commandes multiserveurs, première empreinte refusée ou validée, changement d’empreinte bloqué, secret non sauvegardé.
+- [ ] Nextcloud véritable avec et sans mode TLS obligatoire, rotation, SSO avant activation stricte, restauration, proxy d’entreprise et racine d’entreprise.

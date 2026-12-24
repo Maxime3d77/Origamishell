@@ -23,7 +23,7 @@ jobs:
       - name: System dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf openssh-client openssh-sftp-server build-essential libfuse2
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf openssh-client openssh-sftp-server build-essential cmake libfuse2
       - run: npm ci
       - run: npm test
       - run: cargo test --locked --manifest-path core/Cargo.toml
@@ -47,7 +47,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm test
+      - name: Ensure native crypto build tools
+        shell: pwsh
+        run: |
+          if (!(Get-Command cmake -ErrorAction SilentlyContinue)) { throw 'CMake missing on Windows runner' }
+          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            Add-Content $env:GITHUB_PATH 'C:\Program Files\NASM'
+          }
       - run: cargo test --locked --manifest-path core/Cargo.toml
+      - name: Stage verified Microsoft OpenSSH client
+        shell: pwsh
+        run: ./scripts/prepare-openssh-windows.ps1
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
       - name: Ensure Windows application is a GUI executable
@@ -69,6 +81,20 @@ jobs:
           } finally {
             $reader.Dispose()
           }
+      - name: Smoke test installed client dependencies (no OpenSSH capability required)
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($setup.Count -ne 1) { throw "Expected one NSIS setup" }
+          $dir = Join-Path $env:RUNNER_TEMP 'OrigamiShell-verify'
+          $process = Start-Process -FilePath $setup[0].FullName -ArgumentList '/S',"/D=$dir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS setup failed: $($process.ExitCode)" }
+          foreach ($name in @('ssh.exe','sftp.exe','ssh-keygen.exe')) {
+            if (!(Test-Path (Join-Path $dir "openssh/$name"))) { throw "Bundled OpenSSH client missing: $name" }
+          }
+          $groups = & (Join-Path $dir 'openssh/ssh.exe') -Q kex
+          if ($LASTEXITCODE -ne 0 -or !($groups -contains 'mlkem768x25519-sha256')) { throw 'Bundled client failed PQ check' }
+          if (Test-Path (Join-Path $dir 'openssh/sshd.exe')) { throw 'Unexpected SSH server in bundle' }
       - uses: actions/upload-artifact@v4
         with:
           name: origamishell-windows-x86_64-nsis
@@ -128,4 +154,4 @@ jobs:
           sha256sum -- "${deb[0]}" "${appimage[0]}" "${windows[0]}" install-origamishell-linux.sh origamishell.png > SHA256SUMS.txt
           gh release create "$tag" "${deb[0]}" "${appimage[0]}" "${windows[0]}" install-origamishell-linux.sh origamishell.png SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "OrigamiShell $tag" --notes "Préversion Linux et Windows x86_64. Windows alpha : installateur non signé, coffre SSH/SFTP/RDP intégré, politiques hybrides SSH et WebDAV, RDP externe. Utilisez une machine de recette. Les sommes SHA-256 ne sont pas une signature."
+            --title "OrigamiShell $tag" --notes "Préversion Linux et Windows x86_64. Windows alpha : installateur non signé, OpenSSH et WebView2 intégrés, TLS natif hybride, RDP en onglet ou fenêtre séparée. Utilisez une machine de recette. Les sommes SHA-256 ne sont pas une signature."

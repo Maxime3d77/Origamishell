@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.6-alpha
+- Transport HTTPS natif Rustls/AWS-LC pour sauvegardes WebDAV, Login Flow Nextcloud et GitHub Releases. Préférence hybride, mode strict TLS 1.3 X25519MLKEM768 sans repli, certificats système, tests de négociation réelle.
+- Windows : client OpenSSH Microsoft 10.4.0.0p1-Preview épinglé, SHA-256 vérifié, binaires clients/notice inclus dans NSIS. WebView2 hors ligne, aucune installation séparée du client OpenSSH, aucun serveur.
+- Windows : RDP en onglet par rattachement Win32 de la fenêtre mstsc du processus lancé ; taille, visibilité, changement d’onglet, mode séparé. Tests de fenêtre inter-processus Windows et validation de propriété des HWND.
+- Windows : saisie native des mots de passe et clés locales avec phrase secrète, agent OpenSSH si actif, mêmes canaux SFTP/éditeur/supervision. OpenSSH avancé reste possible.
+- Le mode strict ne certifie pas le RDP, la session SSO du navigateur ni l’authentification asymétrique classique. RDP Windows : partage de lecteurs, pas de dossier ciblé ; recette sur serveurs réels nécessaire.
+
 ## 0.7.5-alpha
 - Linux : installateur autonome de release pour DEB et AppImage, installation des dépendances via APT, Pacman ou DNF, raccourci utilisateur et contrôle SHA-256 facultatif. Dépendances RPM complétées.
 - Windows : WebView2 installé via le bootstrapper ; proposition OpenSSH Client (optionnelle, UAC), réinstallation depuis Préférences → Dépendances. Diagnostic des composants pour les deux systèmes.
