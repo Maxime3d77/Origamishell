@@ -15,7 +15,19 @@ $dir = Join-Path $env:RUNNER_TEMP 'OrigamiShell installer lifecycle'
 $exe = Join-Path $dir 'origamishell.exe'
 $uninstall = Join-Path $dir 'uninstall.exe'
 $data = Join-Path $env:APPDATA 'fr.origamishell.desktop'
-$legacy = Join-Path $env:RUNNER_TEMP 'OrigamiShell_0.7.5_x64-setup.exe'
+# Keep the original 0.7.5 baseline for the published 0.7.6 regression.
+# New candidates upgrade from the previous complete installer.
+if ($Version -eq '0.7.6') {
+    $legacyVersion = '0.7.5'
+    $legacySha = 'acb3ebc5f9aa330e51ee3df66260d551ea510eaf948e43acfc361914c7b4fd12'
+    $legacyBundled = $false
+} else {
+    $legacyVersion = '0.7.6'
+    $legacySha = '2b3cfb212dd74f18e4ced4121ec7a6f99e2c8bebdce8ffe3ae6e4b2db0e540e2'
+    $legacyBundled = $true
+}
+$legacyName = "OrigamiShell_${legacyVersion}_x64-setup.exe"
+$legacy = Join-Path $env:RUNNER_TEMP $legacyName
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
@@ -148,12 +160,11 @@ Assert-Installed $Version $true
 Assert-Gui
 Remove-Installation
 
-Write-Host '=== Upgrade from the immutable 0.7.5 alpha ==='
-$legacySha = 'acb3ebc5f9aa330e51ee3df66260d551ea510eaf948e43acfc361914c7b4fd12'
-Invoke-WebRequest -Uri 'https://github.com/Maxime3d77/Origamishell/releases/download/v0.7.5-alpha/OrigamiShell_0.7.5_x64-setup.exe' -OutFile $legacy
+Write-Host "=== Upgrade from the immutable $legacyVersion alpha ==="
+Invoke-WebRequest -Uri "https://github.com/Maxime3d77/Origamishell/releases/download/v${legacyVersion}-alpha/$legacyName" -OutFile $legacy
 if ((Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash -ne $legacySha) { throw 'Previous installer digest mismatch' }
 Install-Setup $legacy
-Assert-Installed '0.7.5' $false
+Assert-Installed $legacyVersion $legacyBundled
 Invoke-Fixture 'seed'
 $before = @(Get-DataHashes)
 Install-Setup $setupPath

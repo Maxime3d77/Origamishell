@@ -12,7 +12,7 @@ use std::{
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-pub enum Credential { Password(Zeroizing<String>), Key(Zeroizing<String>), ProtectedKey(Zeroizing<String>, Zeroizing<String>) }
+pub enum Credential { Password(Zeroizing<String>), Key(Zeroizing<String>), ProtectedKey(Zeroizing<String>, Zeroizing<String>), #[cfg(test)] KeyboardInteractive }
 fn decrypt_openssh_key(key: &str, phrase: &str) -> Result<Zeroizing<String>> {
     let parsed=ssh_key::PrivateKey::from_openssh(key).map_err(|_|"Format OpenSSH attendu pour une clé protégée ; utilisez le mode manuel pour un ancien format PEM.")?;
     if !parsed.is_encrypted() { return Ok(Zeroizing::new(key.to_owned())); }
@@ -42,6 +42,7 @@ fn line(reader: &mut impl BufRead, limit: u64) -> std::io::Result<String> {
 impl PreparedAuth {
     pub(crate) fn prepare(host: &Host, credential: Credential) -> Result<Self> {
         match credential {
+            #[cfg(test)] Credential::KeyboardInteractive => Err("Le transport natif de test est requis.".into()),
             Credential::ProtectedKey(key, phrase) => {
                 let clear=decrypt_openssh_key(&key,&phrase)?;
                 Self::prepare(host,Credential::Key(clear))

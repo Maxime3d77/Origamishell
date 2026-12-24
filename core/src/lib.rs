@@ -136,7 +136,7 @@ pub fn save_config(path: &Path, config: &Config) -> Result<()> {
 #[serde(rename_all = "lowercase")]
 pub enum Mode { Ssh, Sftp, Local }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool, #[serde(default)] pub trusted_fingerprint: String }
+pub struct SessionRequest { pub id: String, pub mode: Mode, pub host: Option<Host>, pub rows: u16, pub cols: u16, #[serde(default)] pub manual_auth: bool, #[serde(default)] pub trusted_fingerprint: String, #[serde(default)] pub allow_interactive:bool }
 /// Ephemeral manual native SSH auth, transported only over the local IPC channel.
 #[derive(Deserialize,zeroize::Zeroize,zeroize::ZeroizeOnDrop)]
 pub struct ManualCredential { kind:String, #[serde(default)] value:String, #[serde(default)] key_path:String }
@@ -149,6 +149,7 @@ impl ManualCredential {
         match self.kind.as_str(){
             "password" if !self.value.is_empty() => Ok(auth::Credential::Password(Zeroizing::new(std::mem::take(&mut self.value)))),
             "agent" if self.value.is_empty()=>Ok(auth::Credential::Agent),
+            "interactive" if self.value.is_empty()=>Ok(auth::Credential::KeyboardInteractive),
             "key"=>{
                 let path=std::path::Path::new(if self.key_path.is_empty(){&host.identity}else{&self.key_path});
                 platform::validate_local_path(path)?;
@@ -168,9 +169,24 @@ impl ManualCredential {
     pub fn into_credential(self,_host:&Host)->Result<auth::Credential>{Err("Le mode manuel natif est réservé à Windows.".into())}
 }
 
+/// Server-supplied challenge text is displayed as plain text, never terminal control data.
+#[derive(Clone, Debug, Serialize)]
+pub struct AuthPrompt { pub prompt:String, pub echo:bool }
+
+/// A single response to a pending challenge. None cancels authentication.
+#[derive(Deserialize,zeroize::Zeroize,zeroize::ZeroizeOnDrop)]
+pub struct AuthReply { pub round:u32, pub challenge_id:String, pub answers:Option<Vec<String>> }
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-pub enum TerminalEvent { Security { algorithm:String, hybrid:bool }, Data { base64: String }, Exit { code: Option<u32> }, Error { message: String } }
+pub enum TerminalEvent {
+    Security { algorithm:String, hybrid:bool },
+    #[serde(rename="auth_challenge")]
+    AuthChallenge { round:u32, challenge_id:String, name:String, instructions:String, prompts:Vec<AuthPrompt> },
+    #[serde(rename="auth_notice")]
+    AuthNotice { name:String, instructions:String },
+    Data { base64: String }, Exit { code: Option<u32> }, Error { message: String }
+}
 fn dimensions(rows: u16, cols: u16) -> PtySize {
     PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(2, 1000), pixel_width: 0, pixel_height: 0 }
 }
@@ -312,6 +328,10 @@ impl Sessions {
         let result = s.master.lock().map_err(err)?.resize(dimensions(rows, cols)).map_err(err);
         result
     }
+    pub fn auth_reply(&self,id:&str,reply:AuthReply)->Result<()> {
+        #[cfg(any(windows,test))] {return self.native.auth_reply(id,reply)}
+        #[cfg(not(any(windows,test)))] {let _=(id,reply);Err("Authentification interactive native indisponible sur cette plateforme.".into())}
+    }
     pub fn close(&self, id: &str) -> Result<()> {
         #[cfg(any(windows,test))] if self.native.contains(id)?{return self.native.close(id)}
         let session = self.inner.lock().map_err(err)?.remove(id);
@@ -365,7 +385,7 @@ mod tests {
     #[cfg(unix)] #[test] fn terminal_local() {
         let sessions = Sessions::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80, manual_auth:false, trusted_fingerprint:String::new() }, move |e| { let _ = tx.send(e); }).unwrap();
+        sessions.open(SessionRequest { id: "pty-test".into(), mode: Mode::Local, host:None, rows:24, cols:80, manual_auth:false, trusted_fingerprint:String::new(), allow_interactive:false }, move |e| { let _ = tx.send(e); }).unwrap();
         sessions.write("pty-test", "printf 'ORIGAMI_%s\\n' PTY_OK\nexit\n").unwrap();
         let mut output = Vec::new();
         loop {
@@ -374,6 +394,7 @@ mod tests {
                 TerminalEvent::Exit { code } => { assert_eq!(code, Some(0)); break; },
                 TerminalEvent::Error { message } => panic!("{message}"),
                 TerminalEvent::Security{..}=>{},
+                TerminalEvent::AuthChallenge{..}|TerminalEvent::AuthNotice{..}=>panic!("Unexpected authentication request in a local terminal"),
             }
         }
         assert!(String::from_utf8_lossy(&output).contains("ORIGAMI_PTY_OK"));
