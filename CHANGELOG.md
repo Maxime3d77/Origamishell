@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.7-alpha
+- Windows : mode SSH keyboard-interactive/MFA natif ; dialogues successifs, prompts masqués selon le serveur, notifications sans réponse, continuation après un premier facteur accepté partiellement.
+- Les canaux SFTP et commandes partagent la connexion authentifiée. Pas de stockage des réponses MFA, pas de relance MFA automatique ; empreinte contrôlée avant tout secret et fermeture/annulation des connexions en cours.
+- Gestion séparée des sessions en attente d’authentification ; réponses invalides, périmées, annulation et réutilisation d’identifiant testées.
+- Tests avec un serveur SSH de recette local pour confirmer le dialogue multi-étapes, l’accès SFTP/exec et le refus d'une authentification non autorisée. Les spécificités PAM/serveur réels restent à valider.
+
 ## 0.7.6-alpha
 - Transport HTTPS natif Rustls/AWS-LC pour sauvegardes WebDAV, Login Flow Nextcloud et GitHub Releases. Préférence hybride, mode strict TLS 1.3 X25519MLKEM768 sans repli, certificats système, tests de négociation réelle.
 - Windows : client OpenSSH Microsoft 10.4.0.0p1-Preview épinglé, SHA-256 vérifié, binaires clients/notice inclus dans NSIS. WebView2 hors ligne, aucune installation séparée du client OpenSSH, aucun serveur.

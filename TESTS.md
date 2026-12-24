@@ -180,7 +180,12 @@ La CI Windows vérifie, avant publication :
 1. Installation silencieuse dans un chemin contenant des espaces, enregistrement par utilisateur, raccourcis Bureau et menu Démarrer, client OpenSSH privé avec ML-KEM et aucun serveur SSH embarqué.
 2. Démarrage de l'exécutable installé : fenêtre principale visible, processus WebView2 et fermeture normale.
 3. Désinstallation : binaires, raccourcis et inscription de désinstallation supprimés.
-4. Passage de la version 0.7.5-alpha (installateur publié dont le SHA-256 est épinglé) au nouveau setup, puis réinstallation. Vérification octet pour octet de la configuration et d'un coffre chiffré synthétique, et réouverture du coffre via le cœur Rust.
+4. Passage de la version 0.7.6-alpha (installateur publié dont le SHA-256 est épinglé) au nouveau setup ; la recette historique de 0.7.6 conserve la base 0.7.5, puis réinstallation. Vérification octet pour octet de la configuration et d'un coffre chiffré synthétique, et réouverture du coffre via le cœur Rust.
 5. Désinstallation silencieuse sans suppression de données : session, préférences et coffre préservés, entrée d'ouverture automatique supprimée, PATH utilisateur et présence du service sshd inchangés.
 
 Le workflow **Validate published Windows installer** exécute aussi ces contrôles sur le fichier 0.7.6-alpha publié (SHA-256 épinglé), sous Windows Server 2022 hébergé. Les résultats se consultent dans GitHub Actions ; les contrôles ne sont pas une preuve de compatibilité sur un PC Windows 10/11 vierge, de l'installation WebView2 en son absence ni de connexion RDP réelle. Ces scénarios restent à réaliser sur un poste de recette.
+
+## 0.7.7-alpha — SSH interactif Windows
+- Le serveur Rust de recette exerce keyboard-interactive (plusieurs prompts, masquage, notification sans prompt, seconde demande), mot de passe partiellement accepté suivi d’un second facteur, refus de réponse erronée, annulation, empreinte inconnue sans secret et absence de relance MFA automatique. Un canal SFTP et une commande sont ouverts après authentification sans nouvelle saisie.
+- Vérifier les réponses obsolètes, le nombre de réponses, la fermeture durant l’authentification, la non-réutilisation d’une ancienne demande et la fermeture globale.
+- Recette manuelle : utiliser un serveur SSH de test PAM/OTP, cliquer sur Interactif / MFA (natif), vérifier l’empreinte, valider les challenges, puis ouvrir l’explorateur SFTP, éditer un fichier et ouvrir la supervision. Répéter avec mot de passe ou clé du coffre suivi du challenge. Annuler, fermer l’onglet, tester une empreinte modifiée et la reconnexion après coupure. Aucune réponse MFA ne doit apparaître dans le terminal, les journaux ou la configuration.

@@ -1,16 +1,111 @@
 //! Native SSH transport for Windows vault accounts. The credential is used only
 //! during the SSH authentication exchange. Additional channels share the
 //! authenticated connection, not a stored plaintext credential.
-use crate::{auth::Credential, Host, Result, SessionRequest, TerminalEvent, err};
+use crate::{auth::Credential, AuthPrompt, AuthReply, Host, Result, SessionRequest, TerminalEvent, err};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use russh::{client, Channel, ChannelMsg, Disconnect, keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate}};
 use std::{collections::HashMap, io::Write, path::{Path,PathBuf}, sync::{Arc,Mutex,OnceLock}, time::Duration};
-use tokio::{sync::{mpsc,watch}, time::timeout};
+use tokio::{sync::{mpsc,oneshot,watch}, time::timeout};
+use zeroize::Zeroizing;
 #[path="sftp_console.rs"] mod sftp_console;
 
 const CONNECT_TIMEOUT:Duration=Duration::from_secs(30);
 const CHANNEL_TIMEOUT:Duration=Duration::from_secs(15);
 const UNKNOWN:&str="SSH_HOST_UNKNOWN:";
+const AUTH_ROUND_TIMEOUT:Duration=Duration::from_secs(120);
+const AUTH_TOTAL_TIMEOUT:Duration=Duration::from_secs(300);
+const MAX_AUTH_ROUNDS:u32=8;
+const MAX_AUTH_PROMPTS:usize=16;
+fn safe_auth_text(s:String)->String{
+    s.chars().filter(|&c|(!c.is_control()||matches!(c,'\n'|'\t'))&&!matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')).collect()
+}
+
+struct ChallengeWait {
+    round:u32, challenge_id:String, count:usize,
+    tx:oneshot::Sender<Option<Zeroizing<Vec<String>>>>,
+}
+struct PendingAuth {
+    cancelled:watch::Sender<bool>,
+    waiting:Mutex<Option<ChallengeWait>>,
+}
+impl PendingAuth {
+    fn new()->Self{
+        Self{cancelled:watch::channel(false).0,waiting:Mutex::new(None)}
+    }
+    fn cancel(&self){self.cancelled.send_replace(true);}
+    fn submit(&self,mut reply:AuthReply)->Result<()> {
+        let mut slot=self.waiting.lock().map_err(err)?;
+        if *self.cancelled.borrow(){return Err("Authentification SSH annulée.".into())}
+        let current=slot.as_ref().ok_or("Aucune demande SSH en attente.")?;
+        if current.round!=reply.round||current.challenge_id!=reply.challenge_id{return Err("Demande SSH expirée.".into())}
+        if let Some(answers)=reply.answers.as_ref(){
+            if answers.len()!=current.count || answers.iter().any(|a|a.len()>4096||a.contains('\0')){
+                return Err("Réponses SSH invalides.".into())
+            }
+        }
+        let current=slot.take().ok_or("Demande SSH expirée.")?;
+        current.tx.send(reply.answers.take().map(Zeroizing::new)).map_err(|_|"Demande SSH expirée.".into())
+    }
+    async fn challenge(&self,round:u32,name:String,instructions:String,prompts:Vec<client::Prompt>,sink:&dyn Fn(TerminalEvent))->Result<Vec<String>>{
+        if round==0||round>MAX_AUTH_ROUNDS||prompts.len()>MAX_AUTH_PROMPTS||name.len()>1024||instructions.len()>8192||
+            prompts.iter().any(|p|p.prompt.len()>2048){return Err("Demande d’authentification SSH trop volumineuse.".into())}
+        if *self.cancelled.borrow(){return Err("Authentification SSH annulée.".into())}
+         let count=prompts.len();
+        let empty:Vec<bool>=prompts.iter().map(|p|p.prompt.is_empty()).collect();
+        let prompts=prompts.into_iter().map(|p|AuthPrompt{prompt:safe_auth_text(p.prompt),echo:p.echo}).collect();
+        let mut random=[0u8;16];
+        getrandom::getrandom(&mut random).map_err(err)?;
+        let challenge_id:String=random.iter().map(|b|format!("{b:02x}")).collect();
+        let (tx,rx)=oneshot::channel();
+        {
+            let mut slot=self.waiting.lock().map_err(err)?;
+            if slot.is_some(){return Err("Demande SSH déjà en cours.".into())}
+            *slot=Some(ChallengeWait{round,challenge_id:challenge_id.clone(),count,tx});
+        }
+        sink(TerminalEvent::AuthChallenge{round,challenge_id,name:safe_auth_text(name),instructions:safe_auth_text(instructions),prompts});
+        let answer=timeout(AUTH_ROUND_TIMEOUT,rx).await;
+        {
+            let mut slot=self.waiting.lock().map_err(err)?;
+            if slot.as_ref().is_some_and(|w|w.round==round){*slot=None;}
+        }
+        let mut answers=answer.map_err(|_|"Délai de réponse MFA dépassé.")?
+            .map_err(|_|"Authentification SSH annulée.")?.ok_or("Authentification SSH annulée.")?;
+        // RFC 4256: an empty prompt must receive an empty answer. Do not send arbitrary data.
+        for (i,is_empty) in empty.into_iter().enumerate(){if is_empty{use zeroize::Zeroize;answers[i].zeroize();answers[i].clear();}}
+        Ok(std::mem::take(&mut *answers))
+    }
+}
+async fn interactive_auth(handle:&mut client::Handle<Handler>,user:&str,pending:&PendingAuth,sink:&dyn Fn(TerminalEvent))->Result<bool>{
+    use client::KeyboardInteractiveAuthResponse as Response;
+    let interaction=async{
+        let mut round=0;
+        let mut response=timeout(CONNECT_TIMEOUT,handle.authenticate_keyboard_interactive_start(user,None::<String>))
+            .await.map_err(|_|"Délai d’authentification interactive SSH dépassé.")?.map_err(|_|"Authentification interactive SSH impossible.")?;
+        loop{
+            match response{
+                Response::Success=>return Ok(true),
+                Response::Failure{partial_success:true,..}=>return Err("Le serveur exige une autre méthode d’authentification. Utilisez OpenSSH avancé.".into()),
+                Response::Failure{..}=>return Ok(false),
+                Response::InfoRequest{name,instructions,prompts}=>{
+                    round+=1;
+                    // RFC 4256 allows informational messages with zero prompts (e.g. push MFA).
+                    // Acknowledge immediately; never wait for a modal or send an extra secret.
+                    let answers=if prompts.is_empty(){
+                        if round>MAX_AUTH_ROUNDS||name.len()>1024||instructions.len()>8192{return Err("Demande d’authentification SSH trop volumineuse.".into())}
+                        if !name.is_empty()||!instructions.is_empty(){
+                            sink(TerminalEvent::AuthNotice{name:safe_auth_text(name),instructions:safe_auth_text(instructions)});
+                        }
+                        Vec::new()
+                    }else{pending.challenge(round,name,instructions,prompts,sink).await?};
+                    response=timeout(CONNECT_TIMEOUT,handle.authenticate_keyboard_interactive_respond(answers))
+                        .await.map_err(|_|"Délai de réponse du serveur SSH dépassé.")?.map_err(|_|"Authentification interactive SSH impossible.")?;
+                }
+            }
+        }
+    };
+    timeout(AUTH_TOTAL_TIMEOUT,interaction).await.map_err(|_|"Délai total d’authentification SSH dépassé.".to_string())?
+}
+
 static PIN_LOCK:Mutex<()>=Mutex::new(());
 static RUNTIME:OnceLock<std::result::Result<tokio::runtime::Runtime,String>>=OnceLock::new();
 fn runtime()->Result<&'static tokio::runtime::Runtime>{
@@ -75,7 +170,11 @@ impl client::Handler for Handler{
 pub(crate) struct Connection{handle:client::Handle<Handler>,negotiated:Arc<Mutex<Option<String>>>}
 pub(crate) type NativeChannel=Channel<client::Msg>;
 impl Connection{
+    #[cfg(test)]
     async fn connect(host:&Host,credential:Credential,approved:&str,pin_path:PathBuf)->Result<Arc<Self>>{
+        Self::connect_with_challenges(host,credential,approved,pin_path,None).await
+    }
+    async fn connect_with_challenges(host:&Host,credential:Credential,approved:&str,pin_path:PathBuf,interactive:Option<(&PendingAuth,&dyn Fn(TerminalEvent))>)->Result<Arc<Self>>{
         let received=Arc::new(Mutex::new(None));
         let refusal=Arc::new(Mutex::new(None));
         let endpoint=format!("[{}]:{}",host.address.to_ascii_lowercase(),host.port);
@@ -92,18 +191,35 @@ impl Connection{
         let fp=received.lock().map_err(err)?.clone().ok_or("Empreinte SSH indisponible")?;
         if !check_pin(&pin_path,&endpoint,&fp,approved,true)?{return Err("Empreinte SSH non approuvée".into())}
         // No secrets in command line, environment, temporary files or terminal input.
-        let auth=timeout(CONNECT_TIMEOUT,async{
-            match credential{
-                Credential::Password(password)=>{
-                    handle.authenticate_password(host.username.clone(),password.to_string()).await.map_err(|_|"Authentification SSH par mot de passe impossible".to_string())
+        let authentication:Result<bool>=async{
+        let authenticated=if matches!(&credential,Credential::KeyboardInteractive){
+            let (pending,sink)=interactive.ok_or("Authentification interactive SSH indisponible.")?;
+            interactive_auth(&mut handle,&host.username,pending,sink).await?
+        }else{
+            let auth=timeout(CONNECT_TIMEOUT,async{
+                match credential{
+                    Credential::Password(password)=>{
+                        handle.authenticate_password(host.username.clone(),password.to_string()).await.map_err(|_|"Authentification SSH par mot de passe impossible".to_string())
+                    }
+                    Credential::Key(key)=>key_auth(&mut handle,&host.username,&key,None).await,
+                    Credential::ProtectedKey(key,phrase)=>key_auth(&mut handle,&host.username,&key,Some(&phrase)).await,
+                    #[cfg(windows)] Credential::Agent=>agent_auth(&mut handle,&host.username).await,
+                    Credential::KeyboardInteractive=>Err("Mode d’authentification SSH inattendu.".into()),
                 }
-                Credential::Key(key)=>key_auth(&mut handle,&host.username,&key,None).await,
-                Credential::ProtectedKey(key,phrase)=>key_auth(&mut handle,&host.username,&key,Some(&phrase)).await,
-                #[cfg(windows)] Credential::Agent=>agent_auth(&mut handle,&host.username).await,
-            }
-        }).await.map_err(|_|"Délai d’authentification SSH dépassé")??;
-        if !auth.success(){let _=handle.disconnect(Disconnect::ByApplication,"Authentication refused","").await;return Err("Authentification SSH refusée : vérifiez les identifiants et les autorisations du serveur.".into())}
-        Ok(Arc::new(Self{handle,negotiated}))
+            }).await.map_err(|_|"Délai d’authentification SSH dépassé")??;
+            if auth.success(){true}
+            else if matches!(&auth,client::AuthResult::Failure{partial_success:true,remaining_methods} if remaining_methods.contains(&russh::MethodKind::KeyboardInteractive)){
+                let (pending,sink)=interactive.ok_or("Le serveur demande une authentification interactive supplémentaire.")?;
+                interactive_auth(&mut handle,&host.username,pending,sink).await?
+            }else{false}
+        };
+        Ok(authenticated)
+        }.await;
+        match authentication{
+            Ok(true)=>Ok(Arc::new(Self{handle,negotiated})),
+            Ok(false)=>{let _=timeout(Duration::from_secs(3),handle.disconnect(Disconnect::ByApplication,"Authentication refused","")).await;Err("Authentification SSH refusée : vérifiez les identifiants et les autorisations du serveur.".into())},
+            Err(e)=>{let _=timeout(Duration::from_secs(3),handle.disconnect(Disconnect::ByApplication,"Authentication cancelled","")).await;Err(e)},
+        }
     }
     async fn channel(&self)->Result<NativeChannel>{
         timeout(CHANNEL_TIMEOUT,self.handle.channel_open_session()).await.map_err(|_|"Délai d’ouverture du canal SSH dépassé")?.map_err(err)
@@ -150,7 +266,7 @@ async fn agent_auth(handle:&mut client::Handle<Handler>,user:&str)->Result<russh
             AgentIdentity::Certificate{certificate,..}=>handle.authenticate_certificate_with(user,certificate,hash,&mut agent).await,
         }.map_err(|_|"Authentification par l’agent SSH impossible.")?;
         if result.success(){return Ok(result)}
-        if matches!(result,russh::client::AuthResult::Failure{partial_success:true,..}){return Err("Le serveur demande une authentification supplémentaire. Utilisez OpenSSH avancé.".into())}
+        if matches!(result,russh::client::AuthResult::Failure{partial_success:true,..}){return Ok(result)}
     }
     Err("Aucune identité de l’agent SSH acceptée.".into())
 }
@@ -172,19 +288,62 @@ async fn reply(ch:&mut NativeChannel)->Result<()>{
 enum Control{Write(String),Resize(u16,u16)}
 struct Session{conn:Arc<Connection>,input:mpsc::Sender<Control>,host:Host,stop:watch::Sender<bool>}
 enum Transport{Shell(NativeChannel),Sftp(sftp_console::Console)}
+#[derive(Default)]
+struct NativeState {
+    active:HashMap<String,Arc<Session>>,
+    pending:HashMap<String,Arc<PendingAuth>>,
+}
 #[derive(Clone,Default)]
-pub(crate) struct NativeSessions{sessions:Arc<Mutex<HashMap<String,Arc<Session>>>>}
+pub(crate) struct NativeSessions{state:Arc<Mutex<NativeState>>}
+struct Reservation {
+    state:Arc<Mutex<NativeState>>, id:String, pending:Arc<PendingAuth>,
+}
+impl Drop for Reservation {
+    fn drop(&mut self){
+        if let Ok(mut state)=self.state.lock(){
+            if state.pending.get(&self.id).is_some_and(|p|Arc::ptr_eq(p,&self.pending)){
+                state.pending.remove(&self.id);
+            }
+        }
+    }
+}
 impl NativeSessions{
-    pub(crate) fn contains(&self,id:&str)->Result<bool>{Ok(self.sessions.lock().map_err(err)?.contains_key(id))}
-    pub(crate) fn is_empty(&self)->Result<bool>{Ok(self.sessions.lock().map_err(err)?.is_empty())}
+    pub(crate) fn contains(&self,id:&str)->Result<bool>{
+        let state=self.state.lock().map_err(err)?;
+        Ok(state.active.contains_key(id)||state.pending.contains_key(id))
+    }
+    pub(crate) fn is_empty(&self)->Result<bool>{
+        let state=self.state.lock().map_err(err)?;
+        Ok(state.active.is_empty()&&state.pending.is_empty())
+    }
+    fn reserve(&self,id:&str)->Result<Reservation>{
+        let mut state=self.state.lock().map_err(err)?;
+        if state.active.contains_key(id)||state.pending.contains_key(id){return Err("Session déjà ouverte.".into())}
+        let pending=Arc::new(PendingAuth::new());
+        state.pending.insert(id.into(),pending.clone());
+        Ok(Reservation{state:self.state.clone(),id:id.into(),pending})
+    }
+    pub(crate) fn auth_reply(&self,id:&str,reply:AuthReply)->Result<()> {
+        let pending=self.state.lock().map_err(err)?.pending.get(id).cloned().ok_or("Authentification SSH expirée.")?;
+        pending.submit(reply)
+    }
     pub(crate) fn open(&self,req:SessionRequest,credential:Credential,sink:impl Fn(TerminalEvent)+Send+'static)->Result<()>{
         if req.id.is_empty()||req.id.len()>100||self.contains(&req.id)?{return Err("Session invalide ou déjà ouverte".into())}
         let host=req.host.clone().ok_or("Profil SSH requis")?;host.validate()?;
         if host.protocol!="ssh"{return Err("Profil SSH requis".into())}
         if !matches!(req.mode,crate::Mode::Ssh|crate::Mode::Sftp){return Err("Mode SSH ou SFTP requis".into())}
         let pin_path=crate::platform::home().ok_or("Dossier personnel indisponible")?.join(".ssh").join("origamishell-hostkeys.json");
+        let reservation=self.reserve(&req.id)?;
+        let pending=reservation.pending.clone();
+        let mut cancelled=pending.cancelled.subscribe();
         let (conn,channel)=runtime()?.block_on(async{
-            let conn=Connection::connect(&host,credential,&req.trusted_fingerprint,pin_path).await?;
+            if *cancelled.borrow(){return Err("Authentification SSH annulée.".into())}
+            tokio::select!{
+                biased;
+                _=cancelled.changed()=>Err("Authentification SSH annulée.".into()),
+                result=async{
+            let interaction:Option<(&PendingAuth,&dyn Fn(TerminalEvent))>=if req.allow_interactive{Some((&pending,&sink))}else{None};
+            let conn=Connection::connect_with_challenges(&host,credential,&req.trusted_fingerprint,pin_path,interaction).await?;
             let result=async{
                 if matches!(req.mode,crate::Mode::Sftp){
                     return Ok(Transport::Sftp(sftp_console::Console::open(conn.clone(),host.clone()).await?))
@@ -199,16 +358,23 @@ impl NativeSessions{
                 Ok::<_,String>(Transport::Shell(ch))
             }.await;
             match result{Ok(ch)=>Ok((conn,ch)),Err(e)=>{conn.disconnect().await;Err(e)}}
+                }=>result
+            }
         })?;
         let (input,rx)=mpsc::channel(128);
         let (stop,mut stopped)=watch::channel(false);
         let session=Arc::new(Session{conn,input,host,stop});
         {
-            let mut map=self.sessions.lock().map_err(err)?;
-            if map.contains_key(&req.id){let c=session.conn.clone();runtime()?.spawn(async move{c.disconnect().await;});return Err("Session déjà ouverte".into())}
-            map.insert(req.id.clone(),session.clone());
+            let mut state=self.state.lock().map_err(err)?;
+            if !state.pending.get(&req.id).is_some_and(|p|Arc::ptr_eq(p,&pending))||*pending.cancelled.borrow(){
+                let c=session.conn.clone();
+                runtime()?.spawn(async move{c.disconnect().await;});
+                return Err("Authentification SSH annulée.".into())
+            }
+            state.pending.remove(&req.id);
+            state.active.insert(req.id.clone(),session.clone());
         }
-        let map=self.sessions.clone();let id=req.id;
+        let map=self.state.clone();let id=req.id;
         runtime()?.spawn(async move{
             let mut sink=sink;
             if let Ok(n)=session.conn.negotiated.lock(){if let Some(algorithm)=n.clone(){sink(TerminalEvent::Security{hybrid:crate::quantum::is_hybrid(&algorithm),algorithm});}}
@@ -220,7 +386,7 @@ impl NativeSessions{
                 }}=>result,
             };
             session.conn.disconnect().await;
-            if let Ok(mut m)=map.lock(){if m.get(&id).is_some_and(|s|Arc::ptr_eq(s,&session)){m.remove(&id);}}
+            if let Ok(mut m)=map.lock(){if m.active.get(&id).is_some_and(|s|Arc::ptr_eq(s,&session)){m.active.remove(&id);}}
             match code{
                 Ok(code)=>sink(TerminalEvent::Exit{code}),
                 Err(_)=>{sink(TerminalEvent::Error{message:"Connexion SSH interrompue (Connection reset by peer).".into()});sink(TerminalEvent::Exit{code:Some(255)});}
@@ -228,7 +394,11 @@ impl NativeSessions{
         });
         Ok(())
     }
-    fn get(&self,id:&str)->Result<Arc<Session>>{self.sessions.lock().map_err(err)?.get(id).cloned().ok_or("Session SSH fermée".into())}
+    fn get(&self,id:&str)->Result<Arc<Session>>{
+        let state=self.state.lock().map_err(err)?;
+        if state.pending.contains_key(id){return Err("Authentification SSH en cours.".into())}
+        state.active.get(id).cloned().ok_or("Session SSH fermée".into())
+    }
     pub(crate) fn write(&self,id:&str,data:&str)->Result<()>{
         self.get(id)?.input.try_send(Control::Write(data.to_owned())).map_err(|_|"Canal SSH occupé ou fermé".into())
     }
@@ -239,12 +409,16 @@ impl NativeSessions{
         let s=self.get(id)?;Ok(Arc::new(crate::remote::RemoteControl::from_native(s.host.clone(),s.conn.clone())?))
     }
     pub(crate) fn close(&self,id:&str)->Result<()>{
-        if let Some(s)=self.sessions.lock().map_err(err)?.remove(id){let _=s.stop.send(true);}
+        let mut state=self.state.lock().map_err(err)?;
+        if let Some(p)=state.pending.remove(id){p.cancel();}
+        if let Some(s)=state.active.remove(id){let _=s.stop.send(true);}
         Ok(())
     }
     pub(crate) fn close_all(&self){
-        let ids=self.sessions.lock().map(|m|m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
-        for id in ids{let _=self.close(&id);}
+        if let Ok(mut state)=self.state.lock(){
+            for (_,p) in state.pending.drain(){p.cancel();}
+            for (_,s) in state.active.drain(){let _=s.stop.send(true);}
+        }
     }
 }
 async fn terminal(mut ch:NativeChannel,mut rx:mpsc::Receiver<Control>,sink:&mut (impl Fn(TerminalEvent)+Send+'static))->Result<Option<u32>>{
@@ -270,6 +444,23 @@ async fn terminal(mut ch:NativeChannel,mut rx:mpsc::Receiver<Control>,sink:&mut 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn pending_authentication_can_be_cancelled_without_touching_a_reused_id(){
+        let sessions=NativeSessions::default();
+        let old=sessions.reserve("pending-test").unwrap();
+        assert!(!sessions.is_empty().unwrap());
+        assert!(sessions.contains("pending-test").unwrap());
+        assert!(sessions.reserve("pending-test").is_err());
+        assert!(sessions.auth_reply("pending-test",AuthReply{round:1,challenge_id:"stale".into(),answers:None}).is_err());
+        sessions.close("pending-test").unwrap();
+        assert!(*old.pending.cancelled.borrow());
+        assert!(sessions.is_empty().unwrap());
+        let next=sessions.reserve("pending-test").unwrap();
+        drop(old);
+        assert!(sessions.contains("pending-test").unwrap());
+        sessions.close_all();
+        assert!(*next.pending.cancelled.borrow());
+        assert!(sessions.is_empty().unwrap());
+    }
     #[test]fn pin_is_explicit_and_never_automatically_replaced(){
         let folder=tempfile::tempdir().unwrap();let path=folder.path().join("pins.json");
         let endpoint="[example.org]:22";
@@ -289,7 +480,8 @@ mod transport_tests{
     use zeroize::Zeroizing;
     #[derive(Clone)]
     struct TestServer{
-        key:PublicKey,auths:Arc<AtomicUsize>,sftp:HashMap<ChannelId,Vec<u8>>
+        key:PublicKey,auths:Arc<AtomicUsize>,sftp:HashMap<ChannelId,Vec<u8>>,
+        interactive:bool,challenge_stage:u8
     }
     impl server::Server for TestServer{
         type Handler=Self;
@@ -299,11 +491,41 @@ mod transport_tests{
         type Error=russh::Error;
         async fn auth_password(&mut self,user:&str,password:&str)->std::result::Result<server::Auth,Self::Error>{
             self.auths.fetch_add(1,Ordering::SeqCst);
-            Ok(if user=="demo"&&password=="test-only-password"{server::Auth::Accept}else{server::Auth::reject()})
+            if user!="demo"||password!="test-only-password"{return Ok(server::Auth::reject())}
+            if self.interactive{
+                Ok(server::Auth::Reject{proceed_with_methods:Some(russh::MethodSet::from(&[russh::MethodKind::KeyboardInteractive][..])),partial_success:true})
+            }else{Ok(server::Auth::Accept)}
         }
         async fn auth_publickey(&mut self,user:&str,key:server::VerifiedPublicKey<'_>)->std::result::Result<server::Auth,Self::Error>{
             self.auths.fetch_add(1,Ordering::SeqCst);
             Ok(if user=="demo"&&key.public_key==&self.key{server::Auth::Accept}else{server::Auth::reject()})
+        }
+        async fn auth_keyboard_interactive<'a>(&'a mut self,user:&str,_submethods:&str,response:Option<server::Response<'a>>)->std::result::Result<server::Auth,Self::Error>{
+            use std::borrow::Cow;
+            if !self.interactive||user!="demo"{return Ok(server::Auth::reject())}
+            match response {
+                None=>{
+                    self.challenge_stage=1;
+                    Ok(server::Auth::Partial{name:Cow::Borrowed("Test MFA"),instructions:Cow::Borrowed("Enter the synthetic values"),
+                        prompts:Cow::Owned(vec![(Cow::Borrowed("Code:"),false),(Cow::Borrowed("Realm:"),true)])})
+                }
+                Some(mut answers) if self.challenge_stage==1=>{
+                    if answers.next().as_deref()!=Some(b"test-code".as_slice())||answers.next().as_deref()!=Some(b"demo".as_slice())||answers.next().is_some(){return Ok(server::Auth::reject())}
+                    self.challenge_stage=2;
+                    Ok(server::Auth::Partial{name:Cow::Borrowed("Information"),instructions:Cow::Borrowed("Test notification"),prompts:Cow::Borrowed(&[])})
+                }
+                Some(mut answers) if self.challenge_stage==2=>{
+                    if answers.next().is_some(){return Ok(server::Auth::reject())}
+                    self.challenge_stage=3;
+                    Ok(server::Auth::Partial{name:Cow::Borrowed("Second round"),instructions:Cow::Borrowed("Test OTP"),
+                        prompts:Cow::Owned(vec![(Cow::Borrowed("OTP:"),false)])})
+                }
+                Some(mut answers) if self.challenge_stage==3=>{
+                    if answers.next().as_deref()==Some(b"test-otp".as_slice())&&answers.next().is_none(){self.challenge_stage=4;Ok(server::Auth::Accept)}
+                    else{Ok(server::Auth::reject())}
+                }
+                _=>Ok(server::Auth::reject()),
+            }
         }
         async fn channel_open_session(&mut self,_channel:Channel<server::Msg>,reply:server::ChannelOpenHandle,_:&mut server::Session)->std::result::Result<(),Self::Error>{reply.accept().await;Ok(())}
         async fn pty_request(&mut self,id:ChannelId,_:&str,_:u32,_:u32,_:u32,_:u32,_:&[(Pty,u32)],s:&mut server::Session)->std::result::Result<(),Self::Error>{s.channel_success(id)}
@@ -348,7 +570,7 @@ mod transport_tests{
         let protected=user_key.encrypt(&mut rand::rng(),"test phrase").unwrap().to_openssh(LineEnding::LF).unwrap();
         let plain=user_key.to_openssh(LineEnding::LF).unwrap();
         let auths=Arc::new(AtomicUsize::new(0));
-        let mut server=TestServer{key:user_key.public_key().clone(),auths:auths.clone(),sftp:HashMap::new()};
+        let mut server=TestServer{key:user_key.public_key().clone(),auths:auths.clone(),sftp:HashMap::new(),interactive:false,challenge_stage:0};
         let listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
         let port=listener.local_addr().unwrap().port();
         let cfg=Arc::new(server::Config{keys:vec![host_key],auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
@@ -407,7 +629,7 @@ mod transport_tests{
         let key=PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap();
         let fp=key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let auths2=Arc::new(AtomicUsize::new(0));
-        let mut server=TestServer{key:PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap().public_key().clone(),auths:auths2.clone(),sftp:HashMap::new()};
+        let mut server=TestServer{key:PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap().public_key().clone(),auths:auths2.clone(),sftp:HashMap::new(),interactive:false,challenge_stage:0};
         let mut preferred=russh::Preferred::DEFAULT;
         preferred.kex=std::borrow::Cow::Owned(vec![russh::kex::CURVE25519]);
         let cfg=Arc::new(server::Config{keys:vec![key],preferred,auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
@@ -421,4 +643,70 @@ mod transport_tests{
         assert_eq!(auths2.load(Ordering::SeqCst),1);
         conn.disconnect().await;task.abort();
     }
+    #[tokio::test]
+    async fn native_interactive_and_password_mfa_share_sftp_and_exec(){
+        let host_key=PrivateKey::random(&mut rand::rng(),Algorithm::Ed25519).unwrap();
+        let fingerprint=host_key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let auths=Arc::new(AtomicUsize::new(0));
+        let mut server=TestServer{key:host_key.public_key().clone(),auths:auths.clone(),sftp:HashMap::new(),interactive:true,challenge_stage:0};
+        let listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+        let port=listener.local_addr().unwrap().port();
+        let cfg=Arc::new(server::Config{keys:vec![host_key],auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
+        let task=tokio::spawn(async move{let _=server.run_on_socket(cfg,&listener).await;});
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("pins.json");
+        let host:Host=serde_json::from_value(serde_json::json!({"id":"mfa-test","name":"MFA test","address":"127.0.0.1","username":"demo","port":port,"quantum_policy":"require"})).unwrap();
+        let pending=PendingAuth::new();
+        let rounds=AtomicUsize::new(0);
+        let notices=AtomicUsize::new(0);
+        let sink=|event|{
+            if matches!(&event,TerminalEvent::AuthNotice{..}){notices.fetch_add(1,Ordering::SeqCst);}
+            if let TerminalEvent::AuthChallenge{round,challenge_id,prompts,..}=event{
+                rounds.fetch_add(1,Ordering::SeqCst);
+                assert!(pending.submit(AuthReply{round:round+1,challenge_id:challenge_id.clone(),answers:None}).is_err());
+                assert!(pending.submit(AuthReply{round,challenge_id:"stale".into(),answers:None}).is_err());
+                assert!(pending.submit(AuthReply{round,challenge_id:challenge_id.clone(),answers:Some(vec![])}).is_err());
+                let answers=match round{
+                    1=>{assert_eq!(prompts.len(),2);assert!(!prompts[0].echo);assert!(prompts[1].echo);vec!["test-code".into(),"demo".into()]},
+                    3=>{assert_eq!(prompts.len(),1);assert!(!prompts[0].echo);vec!["test-otp".into()]},
+                    _=>panic!("Unexpected MFA round"),
+                };
+                pending.submit(AuthReply{round,challenge_id:challenge_id.clone(),answers:Some(answers)}).unwrap();
+                assert!(pending.submit(AuthReply{round,challenge_id,answers:None}).is_err());
+            }
+        };
+        let initial=Connection::connect_with_challenges(&host,Credential::KeyboardInteractive,"",path.clone(),Some((&pending,&sink))).await;
+        assert!(matches!(initial,Err(ref e) if e==&format!("{UNKNOWN}{fingerprint}")));
+        assert_eq!(rounds.load(Ordering::SeqCst),0);
+        let conn=Connection::connect_with_challenges(&host,Credential::KeyboardInteractive,&fingerprint,path.clone(),Some((&pending,&sink))).await.unwrap();
+        assert_eq!(rounds.load(Ordering::SeqCst),2);
+        let remote=crate::remote::RemoteControl::from_native(host.clone(),conn.clone()).unwrap();
+        assert_eq!(remote.exec("test command").await.unwrap().stdout,"demo output\n");
+        let sftp=remote.sftp().await.unwrap();
+        assert_eq!(sftp.client.fs().canonicalize(".").await.unwrap().to_string_lossy(),"/test");
+        sftp.finish().await;conn.disconnect().await;
+        assert_eq!(rounds.load(Ordering::SeqCst),2);
+        let password=Credential::Password(Zeroizing::new("test-only-password".into()));
+        let conn=Connection::connect_with_challenges(&host,password,"",path.clone(),Some((&pending,&sink))).await.unwrap();
+        assert_eq!(rounds.load(Ordering::SeqCst),4);
+        assert_eq!(notices.load(Ordering::SeqCst),2);
+        assert_eq!(auths.load(Ordering::SeqCst),1);
+        conn.disconnect().await;
+        // Automatic reconnection does not initiate a second authentication factor.
+        let password=Credential::Password(Zeroizing::new("test-only-password".into()));
+        let no_mfa=Connection::connect(&host,password,"",path.clone()).await;
+        assert!(matches!(no_mfa,Err(ref e) if e.contains("supplémentaire")));
+        assert_eq!(rounds.load(Ordering::SeqCst),4);
+        let cancel=|event|if let TerminalEvent::AuthChallenge{round,challenge_id,..}=event{
+            pending.submit(AuthReply{round,challenge_id,answers:None}).unwrap();
+        };
+        let canceled=Connection::connect_with_challenges(&host,Credential::KeyboardInteractive,"",path.clone(),Some((&pending,&cancel))).await;
+        assert!(matches!(canceled,Err(ref e) if e.contains("annulée")));
+        let wrong=|event|if let TerminalEvent::AuthChallenge{round,challenge_id,prompts,..}=event{
+            pending.submit(AuthReply{round,challenge_id,answers:Some(vec!["incorrect".into();prompts.len()])}).unwrap();
+        };
+        assert!(Connection::connect_with_challenges(&host,Credential::KeyboardInteractive,"",path,Some((&pending,&wrong))).await.is_err());
+        task.abort();
+    }
+
 }
