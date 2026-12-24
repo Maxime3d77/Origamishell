@@ -81,20 +81,13 @@ jobs:
           } finally {
             $reader.Dispose()
           }
-      - name: Smoke test installed client dependencies (no OpenSSH capability required)
+      - name: Validate Windows installation, upgrade, repair and uninstall
         shell: pwsh
         run: |
           $setup = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
-          if ($setup.Count -ne 1) { throw "Expected one NSIS setup" }
-          $dir = Join-Path $env:RUNNER_TEMP 'OrigamiShell-verify'
-          $process = Start-Process -FilePath $setup[0].FullName -ArgumentList '/S',"/D=$dir" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "NSIS setup failed: $($process.ExitCode)" }
-          foreach ($name in @('ssh.exe','sftp.exe','ssh-keygen.exe')) {
-            if (!(Test-Path (Join-Path $dir "openssh/$name"))) { throw "Bundled OpenSSH client missing: $name" }
-          }
-          $groups = & (Join-Path $dir 'openssh/ssh.exe') -Q kex
-          if ($LASTEXITCODE -ne 0 -or !($groups -contains 'mlkem768x25519-sha256')) { throw 'Bundled client failed PQ check' }
-          if (Test-Path (Join-Path $dir 'openssh/sshd.exe')) { throw 'Unexpected SSH server in bundle' }
+          if ($setup.Count -ne 1) { throw 'Expected one NSIS setup' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./scripts/test-windows-installer.ps1 -Setup $setup[0].FullName -Version $version
       - uses: actions/upload-artifact@v4
         with:
           name: origamishell-windows-x86_64-nsis

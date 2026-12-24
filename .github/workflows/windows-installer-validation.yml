@@ -1,0 +1,37 @@
+name: Validate published Windows installer
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-installer-validation.yml'
+      - 'scripts/test-windows-installer.ps1'
+      - 'core/examples/installer_fixture.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  published-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ensure native crypto build tools
+        shell: pwsh
+        run: |
+          if (!(Get-Command cmake -ErrorAction SilentlyContinue)) { throw 'CMake missing on Windows runner' }
+          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            Add-Content $env:GITHUB_PATH 'C:\Program Files\NASM'
+          }
+      - name: Download exact published 0.7.6 alpha
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'OrigamiShell_0.7.6_x64-setup.exe'
+          Invoke-WebRequest -Uri 'https://github.com/Maxime3d77/Origamishell/releases/download/v0.7.6-alpha/OrigamiShell_0.7.6_x64-setup.exe' -OutFile $setup
+          $digest = '2b3cfb212dd74f18e4ced4121ec7a6f99e2c8bebdce8ffe3ae6e4b2db0e540e2'
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $digest) { throw 'Published setup digest mismatch' }
+      - name: Validate published installer lifecycle
+        shell: pwsh
+        run: |
+          ./scripts/test-windows-installer.ps1 -Setup (Join-Path $env:RUNNER_TEMP 'OrigamiShell_0.7.6_x64-setup.exe') -Version '0.7.6'

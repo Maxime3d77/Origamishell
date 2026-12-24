@@ -171,3 +171,16 @@ Les tests unitaires couvrent la migration des profils, la validation et la gén�
 - [ ] Recette sur Windows 10 et 11 : RDP intégré vers Windows Server/xrdp, NLA, certificat, taille à 100/150 % DPI, clavier/souris, presse-papiers, plusieurs onglets, masquage d’une modale, bascule séparée, audio et redirections.
 - [ ] SSH manuel password/clé protégée/agent sur Windows : terminal, SFTP graphique, édition, supervision, commandes multiserveurs, première empreinte refusée ou validée, changement d’empreinte bloqué, secret non sauvegardé.
 - [ ] Nextcloud véritable avec et sans mode TLS obligatoire, rotation, SSO avant activation stricte, restauration, proxy d’entreprise et racine d’entreprise.
+
+
+## Recette automatique du cycle de vie Windows (installateur NSIS)
+Le script `scripts/test-windows-installer.ps1` est réservé aux runners Windows GitHub hébergés et jetables. Il bloque si des données OrigamiShell existent déjà. Il ne demande aucun accès à une machine ni à un compte de production.
+
+La CI Windows vérifie, avant publication :
+1. Installation silencieuse dans un chemin contenant des espaces, enregistrement par utilisateur, raccourcis Bureau et menu Démarrer, client OpenSSH privé avec ML-KEM et aucun serveur SSH embarqué.
+2. Démarrage de l'exécutable installé : fenêtre principale visible, processus WebView2 et fermeture normale.
+3. Désinstallation : binaires, raccourcis et inscription de désinstallation supprimés.
+4. Passage de la version 0.7.5-alpha (installateur publié dont le SHA-256 est épinglé) au nouveau setup, puis réinstallation. Vérification octet pour octet de la configuration et d'un coffre chiffré synthétique, et réouverture du coffre via le cœur Rust.
+5. Désinstallation silencieuse sans suppression de données : session, préférences et coffre préservés, entrée d'ouverture automatique supprimée, PATH utilisateur et présence du service sshd inchangés.
+
+Le workflow **Validate published Windows installer** exécute aussi ces contrôles sur le fichier 0.7.6-alpha publié (SHA-256 épinglé), sous Windows Server 2022 hébergé. Les résultats se consultent dans GitHub Actions ; les contrôles ne sont pas une preuve de compatibilité sur un PC Windows 10/11 vierge, de l'installation WebView2 en son absence ni de connexion RDP réelle. Ces scénarios restent à réaliser sur un poste de recette.
