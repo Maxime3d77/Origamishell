@@ -132,7 +132,7 @@ mod tests{
     use super::*;
     #[test]
     fn encrypted_profile_and_manual_profile(){
-        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
+        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),vnc:crate::vnc::Options::default(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
         h.rdp.domain="EXAMPLE".into();
         let secret="tést-密碼-🔑";
         let encrypted=encrypt_password(secret).unwrap();
