@@ -133,6 +133,17 @@ async fn local_list(path:String)->Result<remote::Directory,String>{
     transfer::local_list(&path).await
 }
 #[tauri::command]
+async fn local_drop_entries(paths:Vec<String>)->Result<Vec<remote::Entry>,String>{
+    transfer::local_drop_entries(paths).await
+}
+#[tauri::command]
+async fn sftp_check_upload(state:State<'_,AppState>,session_id:String,path:String)->Result<(),String>{
+    let control=state.sessions.remote(&session_id)?;
+    let conn=control.sftp().await?;
+    let result=tokio::time::timeout(Duration::from_secs(30),transfer::check_upload_directory(&conn.client,&path)).await.unwrap_or_else(|_|Err("Délai de vérification des droits dépassé ; vérifiez si un fichier .origamishell-write-test est présent.".into()));
+    conn.finish().await;result
+}
+#[tauri::command]
 async fn local_mkdir(path:String)->Result<(),String>{
     transfer::local_mkdir(&path).await
 }
@@ -290,6 +301,27 @@ async fn cloud_sync(window:tauri::WebviewWindow,state:State<'_,AppState>,passwor
     tauri::async_runtime::spawn_blocking(move||{
         let _gate=service.operation_guard()?;
         origamishell_core::sync::run(&path,&lock,&vault,password,phrase,resolution)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+fn cloud_sync_remember(window:tauri::WebviewWindow,state:State<AppState>,phrase:String)->Result<(),String>{
+    if window.label()!="main"{return Err("Fenêtre non autorisée.".into())}
+    let _guard=state.config_lock.lock().map_err(|e|e.to_string())?;
+    let config=origamishell_core::load_config(&state.config_path)?;
+    if config.cloud_mode!="nextcloud"{return Err("Sélectionnez une destination Nextcloud.".into())}
+    state.vault.lock().map_err(|e|e.to_string())?.remember_sync_phrase(&config.cloud_url,&config.cloud_username,phrase)
+}
+#[tauri::command]
+async fn cloud_sync_auto(window:tauri::WebviewWindow,state:State<'_,AppState>)->Result<origamishell_core::sync::SyncResult,String>{
+    if window.label()!="main"{return Err("Fenêtre de synchronisation non autorisée.".into())}
+    if !state.editors.lock().map_err(|e|e.to_string())?.is_empty()||!state.sessions.is_empty()?||!state.rdp.is_empty()?||!state.vnc.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
+        return Err("Synchronisation reportée : session, éditeur ou transfert ouvert.".into())
+    }
+    if state.pending_restore.lock().map_err(|e|e.to_string())?.is_some(){return Err("Synchronisation reportée : restauration préparée.".into())}
+    let service=state.backup.clone();let path=state.config_path.clone();let lock=state.config_lock.clone();let vault=state.vault.clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        let _gate=service.operation_guard()?;
+        origamishell_core::sync::run_automatic(&path,&lock,&vault)
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
@@ -461,7 +493,7 @@ fn main() {
             app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), rdp: rdp::RdpSessions::default(), vnc: origamishell_core::vnc::Sessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, dependency_status, vnc_engine, vnc_open, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, dependency_status, vnc_engine, vnc_open, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart])
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){

@@ -192,3 +192,8 @@ body.resizing{cursor:col-resize;user-select:none}
 .dependency-list{display:grid;gap:8px}.dependency-row{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--border);border-radius:8px}.dependency-name{flex:1;min-width:0;display:grid;gap:4px}.dependency-ok{color:#64bd8c;font-size:12px}.dependency-missing{color:#e6ad68;font-size:12px}
 
 .settings-nav{flex-wrap:wrap}
+
+/* Native desktop file drop */
+.native-drop-target{outline:2px dashed var(--accent,#6c82fc);outline-offset:-4px;}
+.cwd-help .cwd-hook{width:100%;min-height:17rem;resize:vertical;font:12px/1.5 monospace;}
+.auto-sync-dialog{max-width:450px;}

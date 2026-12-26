@@ -71,16 +71,26 @@ fn decide(same:bool,empty:bool,stamp:&str,etag:Option<&str>,base:Option<&Baselin
     }
 }
 pub fn run(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String,phrase:String,resolution:Option<Resolution>)->Result<SyncResult>{
-    let phrase=Zeroizing::new(phrase);let password=Zeroizing::new(password);
-    if phrase.chars().count()<12||phrase.len()>1024{return Err("Choisissez la même phrase de synchronisation (12 caractères minimum) sur chaque poste.".into())}
+    run_impl(config_path,lock,vault,password,phrase,resolution,false)
+}
+pub fn run_automatic(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>)->Result<SyncResult>{
+    run_impl(config_path,lock,vault,String::new(),String::new(),None,true)
+}
+fn run_impl(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String,phrase:String,resolution:Option<Resolution>,automatic:bool)->Result<SyncResult>{
+    let mut phrase=Zeroizing::new(phrase);let password=Zeroizing::new(password);
     let (credential,local,stamp,empty)={
         let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
         if config.cloud_mode!="nextcloud"{return Err("La synchronisation nécessite une destination Nextcloud.".into())}
         let mut v=vault.lock().map_err(err)?;
         let url=cloud::normalize_url(&config.cloud_url)?;
-        let password=if password.is_empty(){v.nextcloud_password(&url,&config.cloud_username)?.to_string()}else{password.to_string()};
+        if automatic{
+            if config.cloud_sync_minutes==0{return Err("Synchronisation automatique désactivée.".into())}
+            phrase=v.sync_phrase(&url,&config.cloud_username)?;
+        }
+        if phrase.chars().count()<12||phrase.len()>1024{return Err("Choisissez la même phrase de synchronisation (12 caractères minimum) sur chaque poste.".into())}
+        let password=if password.is_empty(){v.nextcloud_password_with_touch(&url,&config.cloud_username,!automatic)?.to_string()}else{password.to_string()};
         let c=SavedCredential{url,username:config.cloud_username.clone(),password,quantum_required:config.cloud_quantum_required};
-        let (payload,stamp,empty)=v.sync_capture(&config)?;
+        let (payload,stamp,empty)=v.sync_capture_with_touch(&config,!automatic)?;
         (c,payload,stamp,empty)
     };
     let path=config_path.with_file_name("sync-state-v1.json");
@@ -106,9 +116,9 @@ pub fn run(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String
     if action==Action::Conflict{return Ok(SyncResult{state:"conflict".into(),message:if remote.is_some(){"Les deux postes ont des données différentes ou ont changé depuis la dernière synchronisation. Choisissez la version à conserver."}else{"La version distante a disparu. Confirmez sa recréation depuis ce poste."}.into(),local_stamp:stamp,remote_etag:remote_etag.into(),recovery:None})}
     // Check the local revision and the selected account again before applying anything.
     let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
-    if config.cloud_mode!="nextcloud"||cloud::normalize_url(&config.cloud_url)?!=credential.url||config.cloud_username!=credential.username||config.cloud_quantum_required!=credential.quantum_required{return Err("Destination modifiée ; synchronisation annulée.".into())}
+    if (automatic&&config.cloud_sync_minutes==0)||config.cloud_mode!="nextcloud"||cloud::normalize_url(&config.cloud_url)?!=credential.url||config.cloud_username!=credential.username||config.cloud_quantum_required!=credential.quantum_required{return Err("Destination modifiée ; synchronisation annulée.".into())}
     let mut v=vault.lock().map_err(err)?;
-    if v.sync_capture(&config)?.1!=stamp{return Err("Des modifications locales sont intervenues ; relancez la synchronisation.".into())}
+    if v.sync_capture_with_touch(&config,!automatic)?.1!=stamp{return Err("Des modifications locales sont intervenues ; relancez la synchronisation.".into())}
     let (new_stamp,etag,state,message)=match action{
         Action::Equal=>(stamp,remote_etag.to_owned(),"equal","Données identiques : rien à transférer."),
         Action::Push=>{
@@ -123,7 +133,7 @@ pub fn run(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String
             // Re-read to avoid applying a stale resolution.
             let head=get(&credential)?.ok_or("Version distante disparue.")?;
             if head.etag!=remote_etag||head.bytes!=remote.as_ref().ok_or("Version distante absente")?.bytes{return Err("Version distante modifiée ; relancez la comparaison.".into())}
-            let (new_stamp,previous)=v.sync_apply(config_path,&config,decrypted.as_ref().ok_or("Contenu distant absent")?)?;
+            let (new_stamp,previous)=v.sync_apply_with_touch(config_path,&config,decrypted.as_ref().ok_or("Contenu distant absent")?,!automatic)?;
             recovery=Some(previous.to_string_lossy().into_owned());
             (new_stamp,head.etag,"pulled","Données Nextcloud appliquées. Le coffre est verrouillé ; l’état local précédent est conservé.")
         }

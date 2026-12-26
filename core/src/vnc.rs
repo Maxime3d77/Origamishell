@@ -2,7 +2,12 @@
 //! Classic unauthenticated transport is allowed only on loopback (for a local tunnel).
 use crate::{err,Host,Result};
 use std::{collections::HashMap,path::PathBuf,process::{Child,Command,Stdio},sync::{Arc,Mutex},thread,time::Duration};
-use serde::Serialize;
+use serde::{Deserialize,Serialize};
+
+#[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq,Eq)]
+#[serde(default)]
+pub struct Options{pub clipboard:bool,pub view_only:bool,pub fullscreen:bool}
+impl Options{pub fn is_default(&self)->bool{self==&Self::default()}}
 
 pub fn engine()->Option<PathBuf>{
     #[cfg(windows)]
@@ -26,7 +31,11 @@ pub fn arguments(host:&Host)->Result<Vec<String>>{
     let loopback=host.address=="localhost"||host.address.parse::<std::net::IpAddr>().is_ok_and(|a|a.is_loopback());
     let address=if host.address.contains(':'){format!("[{}]",host.address)}else{host.address.clone()};
     let security=if loopback{"X509Vnc,X509Plain,VncAuth"}else{"X509Vnc,X509Plain"};
-    Ok(vec![format!("-SecurityTypes={security}"),"-Shared=1".into(),"-SendClipboard=0".into(),"-AcceptClipboard=0".into(),format!("{address}::{}",host.port)])
+    let opts=&host.vnc;
+    Ok(vec![format!("-SecurityTypes={security}"),"-Shared=1".into(),
+        format!("-SendClipboard={}",u8::from(opts.clipboard)),format!("-AcceptClipboard={}",u8::from(opts.clipboard)),
+        format!("-ViewOnly={}",u8::from(opts.view_only)),format!("-FullScreen={}",u8::from(opts.fullscreen)),
+        format!("{address}::{}",host.port)])
 }
 #[derive(Clone,Serialize)]
 #[serde(tag="type",rename_all="lowercase")]
@@ -73,6 +82,10 @@ mod tests{
     #[test]fn vnc_security_and_port(){
         let mut host:crate::Host=serde_json::from_str(r#"{"id":"v","name":"VNC","address":"desktop.example","username":"","port":5901,"protocol":"vnc"}"#).unwrap();
         let args=super::arguments(&host).unwrap();assert_eq!(args[0],"-SecurityTypes=X509Vnc,X509Plain");assert_eq!(args.last().unwrap(),"desktop.example::5901");
+        assert!(args.contains(&"-SendClipboard=0".into()));assert!(args.contains(&"-AcceptClipboard=0".into()));
+        host.vnc.clipboard=true;host.vnc.view_only=true;host.vnc.fullscreen=true;
+        let args=super::arguments(&host).unwrap();for flag in ["-SendClipboard=1","-AcceptClipboard=1","-ViewOnly=1","-FullScreen=1"]{assert!(args.contains(&flag.into()));}
+        assert_eq!(args[0],"-SecurityTypes=X509Vnc,X509Plain");
         host.address="::1".into();let args=super::arguments(&host).unwrap();assert!(args[0].ends_with(",VncAuth"));assert_eq!(args.last().unwrap(),"[::1]::5901");
         host.quantum_policy="require".into();assert!(super::arguments(&host).is_err());
     }

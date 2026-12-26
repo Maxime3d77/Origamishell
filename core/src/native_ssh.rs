@@ -576,7 +576,7 @@ mod transport_tests{
         let cfg=Arc::new(server::Config{keys:vec![host_key],auth_rejection_time:Duration::ZERO,auth_rejection_time_initial:Some(Duration::ZERO),..Default::default()});
         let task=tokio::spawn(async move{let _=server.run_on_socket(cfg,&listener).await;});
         let dir=tempfile::tempdir().unwrap();let path=dir.path().join("pins.json");
-        let mut host=Host{id:"native-test".into(),name:"Native test".into(),address:"127.0.0.1".into(),username:"demo".into(),port,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"test".into(),protocol:"ssh".into(),rdp:crate::rdp::RdpOptions::default(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
+        let mut host=Host{id:"native-test".into(),name:"Native test".into(),address:"127.0.0.1".into(),username:"demo".into(),port,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"test".into(),protocol:"ssh".into(),rdp:crate::rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
         host.quantum_policy="require".into();
         let password=||Credential::Password(Zeroizing::new("test-only-password".into()));
         let initial=Connection::connect(&host,password(),"",path.clone()).await;

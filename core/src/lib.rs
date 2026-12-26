@@ -30,6 +30,7 @@ pub struct Host {
     #[serde(default)] pub credential_id: String,
     #[serde(default = "default_protocol")] pub protocol: String,
     #[serde(default)] pub rdp: rdp::RdpOptions,
+    #[serde(default,skip_serializing_if="vnc::Options::is_default")] pub vnc: vnc::Options,
     #[serde(default)] pub icon: String,
     #[serde(default)] pub tmux: bool,
     #[serde(default="default_quantum_policy")] pub quantum_policy:String,
@@ -79,16 +80,16 @@ pub struct Config {
     pub font_size: u16, pub language: String,
     pub snippets: Vec<Snippet>, pub custom_themes: Vec<CustomTheme>, pub compact_mode: bool, pub sidebar_width: u16, pub split_ratio: u8,
     pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
-    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String, pub cloud_auto_backup: bool, pub cloud_keep_versions: u16, pub cloud_quantum_required:bool,
+    pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String, pub cloud_auto_backup: bool, pub cloud_keep_versions: u16, pub cloud_quantum_required:bool, pub cloud_sync_minutes:u16,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0, cloud_quantum_required:false }
+        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0, cloud_quantum_required:false, cloud_sync_minutes:0 }
     }
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.vault_idle_minutes,0|5|15|30|60) || self.cloud_url.len()>2048 || self.cloud_keep_versions>500 || self.cloud_login_url.len()>4096 || self.cloud_login_url.chars().any(|c|c.is_control()||matches!(c,'?'|'#')) || self.cloud_username.len()>200 || !matches!(self.cloud_mode.as_str(),"nextcloud"|"folder") || self.cloud_folder.len()>8192 || self.cloud_folder.chars().any(|c|c.is_control()) { return Err("Préférences du coffre ou du cloud invalides".into()); }
+        if !matches!(self.cloud_sync_minutes,0|5|15|30|60) || !matches!(self.vault_idle_minutes,0|5|15|30|60) || self.cloud_url.len()>2048 || self.cloud_keep_versions>500 || self.cloud_login_url.len()>4096 || self.cloud_login_url.chars().any(|c|c.is_control()||matches!(c,'?'|'#')) || self.cloud_username.len()>200 || !matches!(self.cloud_mode.as_str(),"nextcloud"|"folder") || self.cloud_folder.len()>8192 || self.cloud_folder.chars().any(|c|c.is_control()) { return Err("Préférences du coffre ou du cloud invalides".into()); }
         if !(180..=520).contains(&self.sidebar_width) || !(20..=80).contains(&self.split_ratio) || self.snippets.len()>500 || self.custom_themes.len()>30 { return Err("Préférences d’interface invalides".into()); }
         let mut snippet_ids = std::collections::HashSet::new();
         for s in &self.snippets { if s.id.is_empty() || s.id.len()>100 || !snippet_ids.insert(&s.id) || s.name.trim().is_empty() || s.name.len()>200 || s.command.trim().is_empty() || s.command.len()>16384 || s.command.contains('\0') { return Err("Snippet invalide".into()); } }
@@ -351,7 +352,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
     }
     #[test] fn tmux_name_is_stable_and_shell_safe() {
         let cmd=tmux_command("host'; rm -rf /");
