@@ -197,3 +197,13 @@ Le workflow **Validate published Windows installer** exécute aussi ces contrôl
 - SFTP : envoi et téléchargement interrompus, reprise avec préfixe valide de longueur non multiple de 32 Kio, destination complète, source tronquée, préfixe incorrect, lien symbolique et annulation pendant la vérification. Vérifier SHA-256 de la destination ; aucune écriture sur préfixe divergent. La reprise de dossier reste exclue.
 - VNC : TigerVNC installé, profil VNC port 5900 et port personnalisé, test X509Vnc/X509Plain sur un serveur de recette, vérifier le certificat et confirmer que VncAuth distant est refusé. Tester VncAuth via tunnel en loopback, fermeture du viewer, reconnexion, fermeture de l'application et refus du mode PQ obligatoire. Test Windows et Linux à réaliser avec un vrai serveur ; l'état « viewer lancé » ne prouve pas une connexion réussie.
 - Installer : simuler une réponse GitHub contenant une alpha et un brouillon ; vérifier la sélection et la somme ; tester DEB/AppImage sur Linux x86_64 et exécuter le cycle Windows NSIS. Les tests de CI ne remplacent pas cette recette réseau.
+
+
+## Recette 0.8.1-alpha — presse-papiers RDP
+
+- Sur le client Windows natif et Linux FreeRDP 2/3 (modes onglet et fenêtre), tester Ctrl+C/Ctrl+V d'un texte Unicode dans les deux sens.
+- Depuis chaque explorateur, copier successivement un petit fichier, deux fichiers sélectionnés et un fichier volumineux ; vérifier les tailles et SHA-256 à destination dans les deux sens. Aucun lecteur/dossier partagé ne doit être nécessaire quand le canal de fichiers est disponible.
+- Enregistrer la case désactivée, reconnecter et vérifier que le presse-papiers est bloqué dans les deux sens ; réactiver et reconnecter.
+- Tester FreeRDP ancien sans les options directionnelles, FreeRDP récent et environnement sans FUSE ; contrôler que la connexion continue et documenter les limites observées.
+- Sur un serveur de recette avec les politiques de redirection bloquées, vérifier que les restrictions sont respectées. Vérifier séparément le dossier/lecteur partagé explicitement et l'absence de partage implicite.
+- Tests automatisés : options du moteur moderne/ancien et désactivation, absence de lecteur partagé automatique, paramètres mstsc et DPAPI. Ils ne constituent pas une recette de transfert réelle.

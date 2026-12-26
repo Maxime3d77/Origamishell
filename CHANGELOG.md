@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.8.0-alpha — en validation
+## 0.8.1-alpha
+- RDP : presse-papiers texte/fichiers bidirectionnel demandé explicitement sur les moteurs FreeRDP compatibles ; repli sur la redirection native pour les anciens moteurs, conservation de mstsc sous Windows. Réglage visible, accès dans la barre de l’onglet et guide de dépannage. Aucun lecteur partagé par défaut. La recette de transfert sur un serveur réel reste à effectuer.
+
+## 0.8.0-alpha
 - Nextcloud : synchronisation bidirectionnelle à la demande des connexions, workspaces, snippets, thèmes et secrets du coffre. Phrase de synchronisation distincte, enveloppe chiffrée, contrôle ETag et choix en cas de conflit. Les paramètres locaux, chemins et autorisations Nextcloud restent propres au poste. Pas de fusion granulaire ou synchronisation automatique à ce stade.
 - SFTP : reprise explicite de fichiers individuels, vérification du préfixe et contrôle SHA-256 final, dans les deux sens.
 - VNC : profils, lancement/fermeture de TigerVNC et onglet de contrôle, avec authentification dans le viewer. TLS X509 distant, VncAuth uniquement sur loopback ; pas de rendu intégré. Le paquet Linux installe la dépendance ; Windows nécessite TigerVNC séparément.

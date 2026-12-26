@@ -144,6 +144,12 @@ mod tests{
         assert!(text.contains("dynamic resolution:i:1\r\n"));
         assert!(text.contains("smart sizing:i:0\r\n"));
         assert!(text.contains("drivestoredirect:s:\r\n"));
+        assert!(text.contains("redirectclipboard:i:1\r\n"));
+        h.rdp.clipboard=false;
+        let disabled=profile(&h,None).unwrap();
+        assert!(disabled.contains("redirectclipboard:i:0\r\n"));
+        assert!(disabled.contains("drivestoredirect:s:\r\n"));
+        h.rdp.clipboard=true;
         h.rdp.share_drives="D,E".into();
         assert!(profile(&h,None).unwrap().contains("drivestoredirect:s:D:\\;E:\\;\r\n"));
         h.rdp.share_drives="*".into();

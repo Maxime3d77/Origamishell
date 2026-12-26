@@ -146,6 +146,19 @@ Dans l'application : **Préférences → Mises à jour**. La nouvelle version es
 4. Dans **Préférences → Sauvegarde cloud**, autorisez votre Nextcloud via le navigateur (SSO / MFA) ou configurez WebDAV. Les sauvegardes chiffrées sont versionnées et peuvent être automatiques.
 5. Pour synchroniser deux postes (0.8.0), choisissez le **même dossier Nextcloud**, déverrouillez le coffre local de chaque appareil, fermez les sessions et indiquez la même phrase de synchronisation forte. Cliquez sur **Synchroniser maintenant** sur le premier puis le second poste. En cas de conflit, l'application ne choisit pas seule : sélectionnez la version à retenir ou annulez. Un poste qui reçoit une version conserve une copie privée préalable ; une version distante écartée est archivée sous un nom distinct. Le fichier actif de synchronisation est distinct des archives de sauvegarde. N'utilisez pas plusieurs instances simultanées sur le même poste.
 
+## Copier-coller dans une session RDP
+
+Le profil RDP autorise le presse-papiers bidirectionnel par défaut. Depuis la 0.8.1, OrigamiShell demande explicitement les deux directions (texte et fichiers) lorsque le moteur FreeRDP les expose, et conserve la redirection native pour les versions antérieures et le client Windows (mstsc).
+
+1. Dans le profil RDP, ouvrez **Presse-papiers, fichiers et périphériques** et cochez **Copier-coller de texte et de fichiers**. Le bouton **Configurer le copier-coller** est également accessible dans la barre de l'onglet RDP.
+2. Enregistrez puis reconnectez la session.
+3. Texte : sélectionnez votre texte, faites Ctrl+C, cliquez dans le champ de destination de l'autre bureau et faites Ctrl+V. Le fonctionnement est identique dans l'autre sens.
+4. Fichiers : sélectionnez les fichiers dans l'explorateur local ou distant, faites Ctrl+C, ouvrez le dossier cible dans l'autre explorateur et faites Ctrl+V. Utilisez des fichiers de test avant de transférer des données sensibles.
+
+**Si les fichiers ne passent pas :** le serveur peut interdire la redirection du presse-papiers ou des lecteurs (ces dernières restrictions peuvent aussi bloquer la copie de fichiers). Demandez à l'administrateur de vérifier la politique RDS ; OrigamiShell ne la modifie pas. Sous Linux, la copie de fichiers dépend aussi de FreeRDP, de la prise en charge FUSE et du gestionnaire de fichiers. Vérifiez la compilation du moteur avec `xfreerdp3 /buildconfig` (ou `xfreerdp /buildconfig`) et la présence de `/dev/fuse`.
+
+Le partage de dossier/lecteur reste indépendant et facultatif : sous Linux, choisissez un dossier dédié, accessible sur un serveur Windows via `\\tsclient\OrigamiShell` ; sous Windows, choisissez explicitement les lecteurs (par exemple `\\tsclient\D`). Aucun lecteur complet n'est partagé automatiquement. Désactivez la redirection du presse-papiers sur les connexions sensibles.
+
 ## Sécurité
 
 OrigamiShell privilégie une architecture locale et un chiffrement explicite :
