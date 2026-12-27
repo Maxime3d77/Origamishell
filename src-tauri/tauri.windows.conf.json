@@ -1,7 +1,8 @@
 {
   "bundle": {
     "resources": {
-      "vendor/openssh/": "openssh/"
+      "vendor/openssh/": "openssh/",
+      "vendor/tigervnc/": "tigervnc/"
     }
   }
 }
