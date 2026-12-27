@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2-alpha
+- Nextcloud : synchronisation bidirectionnelle planifiée, phrase locale chiffrée, report pendant les sessions/dialogues/éditeurs, respect du délai de verrouillage et pause en cas de conflit.
+- Glisser-déposer natif (explorateur vers SFTP/terminal SSH), fichiers et dossiers, contrôle d’hôte/répertoire OSC 7, confirmation de chemin si absent, vérification préalable du droit d’écriture et file SFTP sans écrasement.
+- VNC : presse-papiers texte optionnel, lecture seule et plein écran par profil sans relâcher TLS. Intégration de la fenêtre et SCP à venir.
+
 ## 0.8.1-alpha
 - RDP : presse-papiers texte/fichiers bidirectionnel demandé explicitement sur les moteurs FreeRDP compatibles ; repli sur la redirection native pour les anciens moteurs, conservation de mstsc sous Windows. Réglage visible, accès dans la barre de l’onglet et guide de dépannage. Aucun lecteur partagé par défaut. La recette de transfert sur un serveur réel reste à effectuer.
 

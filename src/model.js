@@ -53,7 +53,7 @@ export function semanticPalette(key){
   const t=THEMES[resolveTheme(key)];
   return {error:t.red,warning:t.yellow,success:t.green,root:t.magenta,user:t.cyan,address:t.blue,comment:t.brightBlack};
 }
-export function defaultConfig() { return {hosts:[],workspaces:[],snippets:[],custom_themes:[],compact_mode:false,sidebar_width:260,split_ratio:50,theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false,crt_effects:false,vault_idle_minutes:30,cloud_url:"",cloud_username:"",cloud_mode:"nextcloud",cloud_folder:"",cloud_login_url:"",cloud_auto_backup:false,cloud_keep_versions:0,cloud_quantum_required:false}; }
+export function defaultConfig() { return {hosts:[],workspaces:[],snippets:[],custom_themes:[],compact_mode:false,sidebar_width:260,split_ratio:50,theme:'midnight',font_size:14,language:'fr',smart_colors:true,auto_reconnect:false,crt_effects:false,vault_idle_minutes:30,cloud_url:"",cloud_username:"",cloud_mode:"nextcloud",cloud_folder:"",cloud_login_url:"",cloud_auto_backup:false,cloud_sync_minutes:0,cloud_keep_versions:0,cloud_quantum_required:false}; }
 export function defaultRdp(){return {domain:'',width:1280,height:800,dynamic_resolution:true,smart_sizing:false,share_folder:'',share_drives:'',clipboard:true,fullscreen:false,multimon:false,audio:false,auto_reconnect:true,certificate:'strict',security:'nla',resolution_mode:'custom',color_depth:0,network:'auto',keyboard:'auto',monitors:'',microphone:false,compression:true,wallpaper:false,admin_session:false,notes:'',view_mode:'separate'};}
 export function validateHost(host) {
   if(!['prefer','require'].includes(host.quantum_policy??'prefer'))return 'Politique post-quantique invalide.';

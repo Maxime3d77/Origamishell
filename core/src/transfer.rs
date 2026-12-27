@@ -32,6 +32,34 @@ pub async fn local_list(path:&str)->Result<Directory>{
     entries.sort_by(|a,b|(a.kind!="directory",&a.name).cmp(&(b.kind!="directory",&b.name)));
     Ok(Directory{path:crate::platform::local_path_string(&base)?,entries,omitted})
 }
+/// Resolve native file-drop paths without following symlinks or reparse points.
+pub async fn local_drop_entries(paths:Vec<String>)->Result<Vec<Entry>>{
+    if paths.is_empty()||paths.len()>128{return Err("Déposez entre 1 et 128 éléments à la fois.".into())}
+    let mut entries=Vec::new();let mut names=std::collections::HashSet::new();
+    for path in paths{
+        let p=absolute(&path)?;
+        let name=remote::path_string(Path::new(p.file_name().ok_or("La racine d’un lecteur ne peut pas être transférée.")?))?;
+        let _=remote::remote_join(Path::new("/"),&name)?;
+        if !names.insert(name.clone()){return Err(format!("Deux éléments portent le même nom : {name}."))}
+        let m=fs::symlink_metadata(p).await.map_err(err)?;
+        if m.file_type().is_symlink()||crate::platform::local_reparse_point(&m)||(!m.is_file()&&!m.is_dir()){return Err(format!("Élément non transférable : {name} (lien ou type spécial)."))}
+        entries.push(Entry{name,path:crate::platform::local_path_string(p)?,kind:(if m.is_dir(){"directory"}else{"file"}).into(),size:Some(m.len()),permissions:crate::platform::local_permissions(&m)});
+    }
+    Ok(entries)
+}
+/// Ask the exact authenticated SFTP channel to create a uniquely named empty
+/// probe, then remove it. POSIX mode bits alone cannot account for ACLs.
+pub async fn check_upload_directory(sftp:&Sftp,path:&str)->Result<()> {
+    if !path.starts_with('/'){return Err("Répertoire distant absolu requis.".into())}
+    let mut fs=sftp.fs();let dir=fs.canonicalize(remote::checked(path)?).await.map_err(err)?;
+    let mut id=[0u8;16];getrandom::getrandom(&mut id).map_err(err)?;
+    let name=format!(".origamishell-write-test-{}",id.iter().map(|b|format!("{b:02x}")).collect::<String>());
+    let probe=remote::remote_join(&dir,&name)?;
+    let mut file=sftp.options().write(true).create_new(true).open(&probe).await.map_err(|e|format!("Écriture impossible dans {path} (droits, quota ou système de fichiers) : {e}"))?;
+    let closed=file.close().await.map_err(err);
+    let removed=fs.remove_file(&probe).await.map_err(|e|format!("Impossible de supprimer le fichier de test {} : {e}. Transfert annulé.",probe.display()));
+    removed?;closed
+}
 pub async fn local_mkdir(path:&str)->Result<()>{
     crate::platform::private_mkdir(absolute(path)?).await.map_err(err)
 }
@@ -259,6 +287,9 @@ mod tests{
         let child=tokio::process::Command::new(server).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().unwrap();
         let remote=remote::RemoteSftp::from_child(child).await.unwrap();
         let path=|p:&Path|p.to_str().unwrap().to_string();
+        check_upload_directory(&remote.client,&path(base)).await.unwrap();
+        assert!(!std::fs::read_dir(base).unwrap().any(|e|e.unwrap().file_name().to_string_lossy().starts_with(".origamishell-write-test-")));
+        assert!(check_upload_directory(&remote.client,&path(&base.join("missing"))).await.is_err());
         let cancel=AtomicBool::new(false);let mut progress=Vec::new();
         let up=transfer(&remote.client,Direction::Upload,&path(&src),&path(&remote_dst),&cancel,|p|progress.push(p)).await.unwrap();
         assert_eq!(up.bytes,70_000);assert_eq!(up.items,5);assert_eq!(progress.last().unwrap().done,5);
@@ -295,5 +326,24 @@ mod tests{
         assert!(resume_file(&remote.client,Direction::Download,&path(&partial),&path(&download),&cancel,|_|{}).await.is_err());
         assert_eq!(fs::read(&download).await.unwrap(),b"not the prefix");
         remote.finish().await;
+    }
+}
+
+#[cfg(test)]
+mod drop_tests{
+    use super::*;
+    #[tokio::test]
+    async fn native_drop_resolves_files_and_directories(){
+        let dir=tempfile::tempdir().unwrap();
+        let file=dir.path().join("test.txt");fs::write(&file,b"test").await.unwrap();
+        let folder=dir.path().join("folder");fs::create_dir(&folder).await.unwrap();
+        let paths=vec![crate::platform::local_path_string(&file).unwrap(),crate::platform::local_path_string(&folder).unwrap()];
+        let entries=local_drop_entries(paths.clone()).await.unwrap();
+        assert_eq!(entries[0].kind,"file");assert_eq!(entries[1].kind,"directory");
+        assert!(local_drop_entries(vec![paths[0].clone(),paths[0].clone()]).await.is_err());
+        #[cfg(unix)]{
+            let link=dir.path().join("link");std::os::unix::fs::symlink(&file,&link).unwrap();
+            assert!(local_drop_entries(vec![link.to_str().unwrap().into()]).await.is_err());
+        }
     }
 }

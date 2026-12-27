@@ -247,7 +247,12 @@ impl Vault {
         Ok(Zeroizing::new(record.value.clone()))
     }
     pub(crate) fn sync_capture(&mut self,config:&crate::Config)->Result<(Zeroizing<Vec<u8>>,String,bool)>{
-        let path=self.path.clone();let data=self.access()?;
+        self.sync_capture_with_touch(config,true)
+    }
+    pub(crate) fn sync_capture_with_touch(&mut self,config:&crate::Config,touch:bool)->Result<(Zeroizing<Vec<u8>>,String,bool)>{
+        let path=self.path.clone();self.expire();
+        let data=self.unlocked.as_mut().ok_or("Coffre verrouillé")?;
+        if touch{data.at=Instant::now();}
         if read_checked(&path)?!=data.revision{return Err("Coffre modifié par un autre processus".into())}
         let payload=SyncPayload::from_local(config,&data.records);payload.validate()?;
         let plain=Zeroizing::new(serde_json::to_vec(&payload).map_err(err)?);
@@ -274,6 +279,9 @@ impl Vault {
         Ok(Zeroizing::new(serde_json::to_vec(&payload).map_err(err)?))
     }
     pub(crate) fn sync_apply(&mut self,config_path:&Path,config:&crate::Config,plain:&[u8])->Result<(String,PathBuf)>{
+        self.sync_apply_with_touch(config_path,config,plain,true)
+    }
+    pub(crate) fn sync_apply_with_touch(&mut self,config_path:&Path,config:&crate::Config,plain:&[u8],touch:bool)->Result<(String,PathBuf)>{
         let payload:SyncPayload=serde_json::from_slice(plain).map_err(err)?;payload.validate()?;
         let mut next=config.clone();next.hosts=payload.hosts;next.workspaces=payload.workspaces;next.snippets=payload.snippets;next.custom_themes=payload.custom_themes;
         for h in &mut next.hosts{
@@ -283,7 +291,8 @@ impl Vault {
             }
         }
         next.validate()?;
-        let path=self.path.clone();let data=self.access()?;
+        let path=self.path.clone();self.expire();let data=self.unlocked.as_mut().ok_or("Coffre verrouillé")?;
+        if touch{data.at=Instant::now();}
         if read_checked(&path)?!=data.revision{return Err("Le coffre local a changé".into())}
         let mut records=payload.secrets;
         records.extend(data.records.iter().filter(|s|s.kind=="nextcloud"||s.id=="origami-nextcloud-v1").cloned());
@@ -331,6 +340,24 @@ impl Vault {
     }
     pub fn remember_nextcloud(&mut self,credential:&crate::cloud::SavedCredential)->Result<()> {
         self.put(Secret{id:"origami-nextcloud-v1".into(),label:"Nextcloud".into(),username:credential.username.clone(),kind:"nextcloud".into(),value:serde_json::to_string(credential).map_err(err)?,passphrase:String::new()})
+    }
+    /// Per-device, encrypted record; excluded from portable sync by the nextcloud kind.
+    pub fn remember_sync_phrase(&mut self,url:&str,username:&str,phrase:String)->Result<()> {
+        let phrase=Zeroizing::new(phrase);
+        if phrase.chars().count()<12||phrase.len()>1024{return Err("Phrase de synchronisation invalide (12 caractères minimum).".into())}
+        let url=crate::cloud::normalize_url(url)?;
+        self.nextcloud_password(&url,username)?;
+        let value=serde_json::to_string(&(url,&*phrase)).map_err(err)?;
+        self.put(Secret{id:"origami-nextcloud-sync-v1".into(),label:"Synchronisation Nextcloud (locale)".into(),username:username.into(),kind:"nextcloud".into(),value,passphrase:String::new()})
+    }
+    pub fn sync_phrase(&mut self,url:&str,username:&str)->Result<Zeroizing<String>> {
+        self.expire();
+        let data=self.unlocked.as_ref().ok_or("Coffre verrouillé")?;
+        let r=data.records.iter().find(|r|r.id=="origami-nextcloud-sync-v1"&&r.kind=="nextcloud").ok_or("Configurez la phrase de synchronisation automatique.")?;
+        let (stored,phrase):(String,String)=serde_json::from_str(&r.value).map_err(|_|"Phrase de synchronisation locale invalide")?;
+        let phrase=Zeroizing::new(phrase);
+        if stored!=crate::cloud::normalize_url(url)?||r.username!=username{return Err("Destination Nextcloud modifiée ; reconfigurez la synchronisation automatique.".into())}
+        Ok(phrase)
     }
     /// Decrypt and validate the snapshot, returning configuration plus the original vault envelope.
     pub fn decode_snapshot(bytes:&[u8],password:String)->Result<(crate::Config,Vec<u8>)> {
@@ -416,6 +443,26 @@ impl Vault {
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn automatic_sync_phrase_is_local_and_does_not_extend_idle() {
+        let dir=tempfile::tempdir().unwrap();
+        let mut v=Vault::new(dir.path().join("vault.json"));
+        v.create("long test master phrase".into()).unwrap();
+        let url="https://cloud.example/remote.php/dav/files/demo/folder";
+        let cred=crate::cloud::SavedCredential{url:url.into(),username:"demo".into(),password:"device-password".into(),quantum_required:false};
+        v.remember_nextcloud(&cred).unwrap();
+        let config=crate::Config::default();
+        let before=v.sync_capture(&config).unwrap().1;
+        v.remember_sync_phrase(url,"demo","long portable sync phrase".into()).unwrap();
+        let at=v.unlocked.as_ref().unwrap().at;
+        assert_eq!(v.sync_phrase(url,"demo").unwrap().as_str(),"long portable sync phrase");
+        assert!(v.sync_phrase(url,"other").is_err());
+        assert_eq!(v.sync_capture_with_touch(&config,false).unwrap().1,before);
+        assert_eq!(v.unlocked.as_ref().unwrap().at,at);
+        assert!(v.list().unwrap().is_empty());
+        v.lock();assert!(v.sync_phrase(url,"demo").is_err());
+        v.unlock("long test master phrase".into()).unwrap();
+        assert_eq!(v.sync_phrase(url,"demo").unwrap().as_str(),"long portable sync phrase");
+    }
     #[test]fn sync_preserves_device_credentials_and_rejects_wrong_phrase(){
         let a=tempfile::tempdir().unwrap();let b=tempfile::tempdir().unwrap();
         let mut va=super::Vault::new(a.path().join("vault.json"));let mut vb=super::Vault::new(b.path().join("vault.json"));

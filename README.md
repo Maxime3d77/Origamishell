@@ -51,6 +51,12 @@ OrigamiShell réunit vos connexions SSH, transferts SFTP, bureaux distants et ou
 
 Ces nouveautés doivent passer la recette CI et les essais sur des serveurs réels avant un usage professionnel.
 
+### Nouveautés 0.8.2-alpha
+
+- **Synchronisation Nextcloud planifiée** : 5, 15, 30 ou 60 minutes. Phrase stockée dans le coffre chiffré local, sans prolonger son délai de verrouillage. Le poste doit être ouvert, le coffre déverrouillé et les sessions/éditeurs fermés. Conflits : pause et choix manuel, jamais d’écrasement automatique.
+- **Glisser-déposer natif** : fichiers et dossiers depuis l'explorateur Windows/Linux vers le panneau distant SFTP ou le terminal SSH. Vérification du chemin et du droit d'écriture sur le canal authentifié avant le transfert, progression et annulation. Aucun écrasement ni suivi de liens symboliques.
+- **VNC** : options par profil pour presse-papiers texte, lecture seule et plein écran, toujours via TigerVNC et sa validation du certificat. L'affichage dans un onglet et l'intégration complète du client Windows restent à réaliser.
+
 ## Installation
 
 Aucun compilateur requis pour utiliser les paquets de release. Vérifiez la provenance et les sommes SHA-256 avant lancement.
@@ -146,6 +152,25 @@ Dans l'application : **Préférences → Mises à jour**. La nouvelle version es
 4. Dans **Préférences → Sauvegarde cloud**, autorisez votre Nextcloud via le navigateur (SSO / MFA) ou configurez WebDAV. Les sauvegardes chiffrées sont versionnées et peuvent être automatiques.
 5. Pour synchroniser deux postes (0.8.0), choisissez le **même dossier Nextcloud**, déverrouillez le coffre local de chaque appareil, fermez les sessions et indiquez la même phrase de synchronisation forte. Cliquez sur **Synchroniser maintenant** sur le premier puis le second poste. En cas de conflit, l'application ne choisit pas seule : sélectionnez la version à retenir ou annulez. Un poste qui reçoit une version conserve une copie privée préalable ; une version distante écartée est archivée sous un nom distinct. Le fichier actif de synchronisation est distinct des archives de sauvegarde. N'utilisez pas plusieurs instances simultanées sur le même poste.
 
+## Synchronisation Nextcloud automatique
+
+1. Autorisez Nextcloud via SSO ou enregistrez le mot de passe d'application sur chaque poste (case de mémorisation).
+2. Effectuez une première synchronisation manuelle avec la même phrase de synchronisation forte sur chaque poste ; vérifiez ou résolvez tout conflit.
+3. Dans **Préférences → Sauvegarde cloud**, saisissez de nouveau la phrase, sélectionnez un intervalle (5/15/30/60 minutes) puis cliquez sur **Appliquer l'intervalle**.
+4. Le statut indique le résultat du dernier passage, une attente (coffre verrouillé, session ouverte) ou un conflit. Après réception d'un état distant, le coffre est verrouillé et une copie de récupération est conservée. Déverrouillez-le pour reprendre.
+5. Pour arrêter, choisissez **Désactivé** et appliquez. La phrase reste chiffrée dans le coffre du poste. Elle n'est ni transmise en clair ni incluse dans l'état portable synchronisé.
+
+La planification ne fonctionne que lorsque l'application est ouverte et inactive (sans sessions, transferts, dialogues ou éditeurs). Elle ne remplace pas les sauvegardes versionnées. Mettez tous les postes à jour avant d'utiliser les nouvelles options VNC synchronisées.
+
+## Déposer des fichiers directement dans SSH/SFTP
+
+- Ouvrez une session SSH et glissez un fichier ou un dossier depuis votre explorateur vers le panneau distant SFTP, ou directement sur le terminal.
+- Le terminal utilise le répertoire absolu annoncé par OSC 7 par un shell compatible. Dans Bash, le bouton **Activer le suivi du dossier courant (Bash)** fournit un hook à exécuter volontairement à l'invite ; il ne modifie aucun fichier d'initialisation. Si aucun chemin fiable n'est annoncé, indiquez celui obtenu avec `pwd`.
+- Vérifiez l'hôte et le répertoire de destination dans la confirmation. Le compte du canal de transfert est celui de la connexion SSH d'origine, pas celui d'un `sudo`, `su` ou SSH imbriqué.
+- OrigamiShell teste la création/suppression d'un fichier vide temporaire `.origamishell-write-test-…` avant un nouveau transfert. En cas d'échec (permissions, quota, lecture seule ou coupure), consultez le message. Une coupure peut laisser cette sonde vide ; vérifiez son emplacement avant suppression. Aucun fichier existant n'est écrasé.
+
+SCP (protocole historique) n'est pas encore implémenté ; le dépôt utilise exclusivement SFTP.
+
 ## Copier-coller dans une session RDP
 
 Le profil RDP autorise le presse-papiers bidirectionnel par défaut. Depuis la 0.8.1, OrigamiShell demande explicitement les deux directions (texte et fichiers) lorsque le moteur FreeRDP les expose, et conserve la redirection native pour les versions antérieures et le client Windows (mstsc).
@@ -189,7 +214,8 @@ Installez au préalable Node.js et Rust stables ainsi que les dépendances de co
 
 ### Feuille de route
 
-- Stabiliser la synchronisation Nextcloud, la reprise SFTP et l'adaptateur VNC ; synchronisation automatique et fusion granulaire.
+- Stabiliser la synchronisation Nextcloud automatique, la reprise SFTP, le glisser-déposer natif et la fusion granulaire.
+- Priorité : VNC dans l’onglet et client Windows autonome, puis SCP (compatibilité indépendante du SFTP).
 - Ajouter tunnels SSH graphiques, bastions, intégrations FIDO2 et import de profils.
 - Valider les connexions réelles sur Linux/Windows, intégrer VNC à l'installateur Windows, signer les distributions et faire auditer le coffre.
 - Améliorer la collaboration, étudier macOS et les intégrations d'infrastructure.
