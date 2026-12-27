@@ -64,6 +64,8 @@ function Assert-Installed([string]$expectedVersion, [bool]$bundled) {
         }
     }
     if ($bundled) {
+        if (!(Test-Path -LiteralPath (Join-Path $dir 'tigervnc/vncviewer.exe') -PathType Leaf)) { throw 'Private TigerVNC viewer missing' }
+        if (Test-Path -LiteralPath (Join-Path $dir 'tigervnc/winvnc4.exe')) { throw 'Unexpected bundled VNC server' }
         foreach ($name in @('ssh.exe','sftp.exe','ssh-keygen.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $dir "openssh/$name") -PathType Leaf)) {
                 throw "Private OpenSSH client missing: $name"
