@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3-alpha
+- VNC : intégration native du bureau authentifié TigerVNC en onglet Windows/X11, après identification de la fenêtre du processus lancé ; mode séparé, masquage et dimensionnement. Invites d’authentification et certificats natives. Wayland natif non intégré, viewer Windows toujours à installer.
+- SCP historique : transfert unitaire bidirectionnel sur SSH exec sans SFTP, progression et annulation. Validation des en-têtes et noms, staging privé, publication atomique sans écrasement. Serveur POSIX avec OpenSSH scp et GNU coreutils pour l’envoi ; aucune copie récursive ni reprise SCP pour l’instant.
+
 ## 0.8.2-alpha
 - Nextcloud : synchronisation bidirectionnelle planifiée, phrase locale chiffrée, report pendant les sessions/dialogues/éditeurs, respect du délai de verrouillage et pause en cas de conflit.
 - Glisser-déposer natif (explorateur vers SFTP/terminal SSH), fichiers et dossiers, contrôle d’hôte/répertoire OSC 7, confirmation de chemin si absent, vérification préalable du droit d’écriture et file SFTP sans écrasement.

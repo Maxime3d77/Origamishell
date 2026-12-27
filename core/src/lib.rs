@@ -409,6 +409,7 @@ pub mod vault;
 pub mod remote;
 
 pub mod transfer;
+pub mod scp;
 
 #[cfg_attr(windows,path="desktop_windows.rs")]
 pub mod desktop;

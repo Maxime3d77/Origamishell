@@ -48,10 +48,14 @@ fn dependency_status() -> Vec<origamishell_core::platform::DependencyStatus> { o
 #[tauri::command]
 fn vnc_engine()->Option<String>{origamishell_core::vnc::engine_info()}
 #[tauri::command]
-fn vnc_open(window:tauri::WebviewWindow,state:State<AppState>,id:String,host:Host,output:Channel<origamishell_core::vnc::Event>)->Result<(),String>{
+fn vnc_open(window:tauri::WebviewWindow,state:State<AppState>,id:String,host:Host,viewport:Option<origamishell_core::rdp_embed::Viewport>,output:Channel<origamishell_core::vnc::Event>)->Result<(),String>{
     if window.label()!="main"{return Err("Fenêtre VNC non autorisée.".into())}
-    state.vnc.open(id,host,move |event|{let _=output.send(event);})
+    #[cfg(windows)] let parent=if viewport.is_some(){Some(window.hwnd().map_err(|e|e.to_string())?.0 as usize)}else{None};
+    #[cfg(not(windows))] let parent=None;
+    state.vnc.open(id,host,viewport,parent,move |event|{let _=output.send(event);})
 }
+#[tauri::command]
+fn vnc_viewport(state:State<AppState>,id:String,rect:origamishell_core::rdp_embed::Viewport)->Result<(),String>{state.vnc.viewport(&id,rect)}
 #[tauri::command]
 fn vnc_close(state:State<AppState>,id:String)->Result<(),String>{state.vnc.close(&id)}
 #[tauri::command]
@@ -152,6 +156,24 @@ fn transfer_cancel(state:State<AppState>,transfer_id:String)->Result<(),String>{
     let map=state.transfers.lock().map_err(|e|e.to_string())?;
     if let Some(flag)=map.get(&transfer_id){flag.store(true,Ordering::Relaxed);}
     Ok(())
+}
+#[tauri::command]
+async fn scp_transfer(window:tauri::WebviewWindow,state:State<'_,AppState>,session_id:String,transfer_id:String,direction:transfer::Direction,source:String,dest:String,progress:Channel<transfer::Progress>)->Result<transfer::TransferResult,String>{
+    if window.label()!="main"{return Err("Fenêtre SCP non autorisée.".into())}
+    if transfer_id.is_empty()||transfer_id.len()>128{return Err("Identifiant de transfert invalide".into())}
+    let control=state.sessions.remote(&session_id)?;
+    let flag=Arc::new(AtomicBool::new(false));
+    {
+        let mut map=state.transfers.lock().map_err(|e|e.to_string())?;
+        if map.len()>=4||map.contains_key(&transfer_id){return Err("Trop de transferts simultanés ou identifiant déjà utilisé".into())}
+        map.insert(transfer_id.clone(),flag.clone());
+    }
+    let result=tokio::select!{
+        result=tokio::time::timeout(Duration::from_secs(3600),origamishell_core::scp::transfer(&control,direction,&source,&dest,&flag,|event|{if progress.send(event).is_err(){flag.store(true,Ordering::Relaxed);}}))=>result.unwrap_or_else(|_|Err("Délai SCP dépassé ; vérifiez la destination et les fichiers temporaires.".into())),
+        _=async{while !flag.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(100)).await;}}=>Err("SCP annulé ; vérifiez la destination si la publication était déjà en cours.".into())
+    };
+    state.transfers.lock().map_err(|e|e.to_string())?.remove(&transfer_id);
+    result
 }
 #[tauri::command]
 async fn sftp_transfer(state:State<'_,AppState>,session_id:String,transfer_id:String,direction:transfer::Direction,source:String,dest:String,resume:Option<bool>,progress:Channel<transfer::Progress>)->Result<transfer::TransferResult,String>{
@@ -493,7 +515,7 @@ fn main() {
             app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), rdp: rdp::RdpSessions::default(), vnc: origamishell_core::vnc::Sessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, dependency_status, vnc_engine, vnc_open, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart])
+        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, dependency_status, vnc_engine, vnc_open, vnc_viewport, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, scp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart])
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){

@@ -25,33 +25,48 @@ fn owns(hwnd:HWND,pid:u32)->bool{
     let mut actual=0;
     !hwnd.is_null()&&unsafe{IsWindow(hwnd)!=0&&GetWindowThreadProcessId(hwnd,&mut actual)!=0&&actual==pid}
 }
-fn main_class(hwnd:HWND)->bool{
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Viewer{Rdp,Vnc}
+fn main_class(hwnd:HWND)->String{
     let mut class=[0u16;128];
     let len=unsafe{GetClassNameW(hwnd,class.as_mut_ptr(),class.len() as i32)};
-    len>0&&String::from_utf16_lossy(&class[..len as usize]).eq_ignore_ascii_case("TscShellContainerClass")
+    if len>0{String::from_utf16_lossy(&class[..len as usize])}else{String::new()}
 }
-struct Search{pid:u32,found:HWND}
+fn viewer_match(viewer:Viewer,class:&str,title:&str)->bool{
+    match viewer{
+        Viewer::Rdp=>class.eq_ignore_ascii_case("TscShellContainerClass"),
+        Viewer::Vnc=> (class.eq_ignore_ascii_case("vncviewer")||class.eq_ignore_ascii_case("FLTK"))&&crate::vnc::desktop_window_title(title),
+    }
+}
+fn window_matches(hwnd:HWND,viewer:Viewer)->bool{
+    let class=main_class(hwnd);
+    if viewer==Viewer::Rdp{return viewer_match(viewer,&class,"")}
+    let mut title=[0u16;2048];
+    let n=unsafe{GetWindowTextW(hwnd,title.as_mut_ptr(),title.len() as i32)};
+    n>0&&viewer_match(viewer,&class,&String::from_utf16_lossy(&title[..n as usize]))
+}
+struct Search{pid:u32,found:HWND,viewer:Viewer}
 unsafe extern "system" fn enumerate(hwnd:HWND,p:LPARAM)->BOOL{
     let search=unsafe{&mut *(p as *mut Search)};
-    if owns(hwnd,search.pid)&&main_class(hwnd)&&unsafe{IsWindowVisible(hwnd)!=0&&GetWindow(hwnd,GW_OWNER).is_null()}{
+    if owns(hwnd,search.pid)&&window_matches(hwnd,search.viewer)&&unsafe{IsWindowVisible(hwnd)!=0&&GetWindow(hwnd,GW_OWNER).is_null()}{
         search.found=hwnd;0
     }else{1}
 }
-fn find_mstsc(pid:u32)->HWND{
-    let mut search=Search{pid,found:null_mut()};
+fn find_viewer(pid:u32,viewer:Viewer)->HWND{
+    let mut search=Search{pid,found:null_mut(),viewer};
     unsafe{EnumWindows(Some(enumerate),(&mut search as *mut Search) as LPARAM)};
     search.found
 }
 fn set_long(hwnd:HWND,index:i32,value:isize)->Result<isize>{
     unsafe{SetLastError(0);let old=SetWindowLongPtrW(hwnd,index,value);
-        if old==0&&GetLastError()!=0{return Err(format!("Modification de fenêtre RDP refusée : {}",std::io::Error::last_os_error()))}
+        if old==0&&GetLastError()!=0{return Err(format!("Modification de fenêtre distante refusée : {}",std::io::Error::last_os_error()))}
         Ok(old)
     }
 }
 fn attach_owned(child:HWND,parent:HWND,pid:u32)->Result<()> {
     // Revalidate both handles immediately before mutation; HWNDs may be recycled.
     if !owns(parent,std::process::id())||!owns(child,pid)||child==parent {
-        return Err("Fenêtre RDP ou parent invalide.".into())
+        return Err("Fenêtre distante ou parent invalide.".into())
     }
     unsafe{
         let style=GetWindowLongPtrW(child,GWL_STYLE);
@@ -66,21 +81,23 @@ fn attach_owned(child:HWND,parent:HWND,pid:u32)->Result<()> {
         if (result.is_null()&&GetLastError()!=0)||GetParent(child)!=parent {
             let code=std::io::Error::last_os_error();
             let _=set_long(child,GWL_STYLE,style);let _=set_long(child,GWL_EXSTYLE,exstyle);
-            return Err(format!("Windows refuse l’intégration de cette fenêtre RDP : {code}. Utilisez le mode séparé."))
+            return Err(format!("Windows refuse l’intégration de cette fenêtre distante : {code}. Utilisez le mode séparé."))
         }
         // Recompute non-client dimensions after removing the frame.
         if SetWindowPos(child,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS)==0{
-            return Err(format!("Impossible d’adapter la fenêtre RDP : {}",std::io::Error::last_os_error()))
+            return Err(format!("Impossible d’adapter la fenêtre distante : {}",std::io::Error::last_os_error()))
         }
     }
     Ok(())
 }
-pub(crate) struct Embedded{parent:HWND,pid:u32,child:HWND,last:Option<Viewport>}
+pub(crate) struct Embedded{parent:HWND,pid:u32,child:HWND,last:Option<Viewport>,viewer:Viewer}
 impl Embedded{
-    pub(crate) fn new(parent:usize,pid:u32)->Result<Self>{
+    pub(crate) fn new(parent:usize,pid:u32)->Result<Self>{Self::for_viewer(parent,pid,Viewer::Rdp)}
+    pub(crate) fn new_vnc(parent:usize,pid:u32)->Result<Self>{Self::for_viewer(parent,pid,Viewer::Vnc)}
+    fn for_viewer(parent:usize,pid:u32,viewer:Viewer)->Result<Self>{
         let parent=parent as HWND;
         if !owns(parent,std::process::id()){return Err("Fenêtre principale Windows introuvable.".into())}
-        Ok(Self{parent,pid,child:null_mut(),last:None})
+        Ok(Self{parent,pid,child:null_mut(),last:None,viewer})
     }
     /// Called only on the session worker. True means a new viewport was attached.
     pub(crate) fn update(&mut self,rect:Viewport)->Result<bool>{
@@ -89,7 +106,7 @@ impl Embedded{
         if !owns(self.child,self.pid)||unsafe{GetParent(self.child)!=self.parent}{self.child=null_mut();self.last=None;}
         let mut attached=false;
         if self.child.is_null(){
-            let hwnd=find_mstsc(self.pid);
+            let hwnd=find_viewer(self.pid,self.viewer);
             if hwnd.is_null(){return Ok(false)} // Credentials/certificate prompts remain native windows.
             attach_owned(hwnd,self.parent,self.pid)?;
             self.child=hwnd;attached=true;
@@ -123,6 +140,12 @@ impl Embedded{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn vnc_viewer_is_not_an_authentication_dialog(){
+        assert!(viewer_match(Viewer::Vnc,"vncviewer","server - TigerVNC"));
+        assert!(!viewer_match(Viewer::Vnc,"vncviewer","VNC authentication"));
+        assert!(!viewer_match(Viewer::Vnc,"TscShellContainerClass","server - TigerVNC"));
+        assert!(viewer_match(Viewer::Rdp,"TscShellContainerClass","remote"));
+    }
     #[test]fn viewport_bounds_and_clipping(){
         let r=Viewport{x:20,y:30,width:800,height:600,visible:true};
         assert!(r.valid());

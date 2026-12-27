@@ -69,6 +69,19 @@ impl RemoteControl {
         let _=timeout(Duration::from_secs(3),child.wait()).await;
         result.map_err(|_|"Délai SFTP dépassé ; vérifiez les deux chemins".to_string())?
     }
+    // Bidirectional exec channel, with no PTY and no SFTP subsystem request.
+    // The native channel closes on drop; the OpenSSH child is kill-on-drop.
+    pub(crate) async fn exec_stream(&self,command:&str)->Result<ExecStream>{
+        if command.trim().is_empty()||command.len()>48_000||command.contains('\0'){return Err("Commande SCP invalide".into())}
+        #[cfg(any(windows,test))] if let Some(conn)=&self.native{
+            let stream=conn.exec_channel(command).await?.into_stream();
+            let (reader,writer)=tokio::io::split(stream);
+            return Ok(ExecStream{reader:Box::new(reader),writer:Some(Box::new(writer)),_child:None})
+        }
+        let mut c=self.command(false)?;
+        let child=c.arg(command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?;
+        ExecStream::from_child(child)
+    }
     pub async fn exec(&self,command:&str)->Result<CommandResult>{
         if command.trim().is_empty()||command.len()>16384||command.contains('\0'){return Err("Commande invalide".into())}
         #[cfg(any(windows,test))] if let Some(conn)=&self.native{return conn.exec(command).await;}
@@ -81,6 +94,18 @@ impl RemoteControl {
             Ok::<_,String>(CommandResult{stdout:String::from_utf8_lossy(&out).into_owned(),stderr:String::from_utf8_lossy(&error).into_owned(),code:status.code()})
         }).await;
         match r {Ok(v)=>v,Err(_)=>Err("Délai de 30 secondes dépassé. La commande distante peut continuer.".into())}
+    }
+}
+pub(crate) struct ExecStream{
+    pub(crate) reader:Box<dyn AsyncRead+Unpin+Send>,
+    pub(crate) writer:Option<Box<dyn AsyncWrite+Unpin+Send>>,
+    _child:Option<Child>,
+}
+impl ExecStream{
+    pub(crate) fn from_child(mut child:Child)->Result<Self>{
+        let reader=child.stdout.take().ok_or("Sortie SCP indisponible")?;
+        let writer=child.stdin.take().ok_or("Entrée SCP indisponible")?;
+        Ok(Self{reader:Box::new(reader),writer:Some(Box::new(writer)),_child:Some(child)})
     }
 }
 async fn capture(mut r:impl AsyncRead+Unpin)->Result<Vec<u8>>{
