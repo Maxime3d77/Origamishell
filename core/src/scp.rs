@@ -147,12 +147,55 @@ async fn download(stream:&mut ExecStream,dest:&Path,name:&str,flag:&AtomicBool,m
     emit_progress(&mut emit,name,size,size,true);
     Ok(TransferResult{bytes:size,items:1})
 }
+// Directory uploads use independent legacy SCP file channels, never SFTP.
+async fn upload_directory(control:&RemoteControl,src:&Path,dest:&str,flag:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
+    remote_name(dest)?;
+    let mut pending=vec![(src.to_path_buf(),dest.to_owned(),0usize)];
+    let mut entries=Vec::new();let mut total=0u64;
+    while let Some((local,remote,depth))=pending.pop(){
+        cancelled(flag)?;
+        if depth>64||entries.len()+pending.len()>10000{return Err("Arborescence SCP trop grande".into())}
+        remote_name(&remote)?;
+        let m=fs::symlink_metadata(&local).await.map_err(err)?;
+        if crate::platform::local_reparse_point(&m){return Err("Lien symbolique ou point de jonction SCP refusé".into())}
+        if m.is_dir(){
+            let mut children=fs::read_dir(&local).await.map_err(err)?;
+            while let Some(child)=children.next_entry().await.map_err(err)?{
+                let name=child.file_name().into_string().map_err(|_|"Nom local non UTF-8")?;
+                let target=format!("{remote}/{name}");remote_name(&target)?;
+                pending.push((child.path(),target,depth+1));
+                if pending.len()+entries.len()>10000{return Err("Trop de fichiers SCP".into())}
+            }
+        }else if m.is_file(){
+            total=total.checked_add(m.len()).filter(|n|*n<=MAX_BYTES).ok_or("Taille totale SCP excessive")?;
+        }else{return Err("Type de fichier SCP non pris en charge".into())}
+        entries.push((local,remote,m.is_dir(),m.len()));
+    }
+    let count=entries.len();let mut bytes=0u64;
+    for (index,(local,remote,is_dir,size)) in entries.into_iter().enumerate(){
+        cancelled(flag)?;
+        let m=fs::symlink_metadata(&local).await.map_err(err)?;
+        if crate::platform::local_reparse_point(&m)||m.is_dir()!=is_dir||(!is_dir&&(!m.is_file()||m.len()!=size)){return Err("Source SCP modifiée".into())}
+        if is_dir{
+            let result=control.exec(&format!("umask 077; mkdir -- {}",shell_quote(&remote))).await?;
+            if result.code!=Some(0){return Err(format!("Création SCP impossible : {remote}. Les éléments déjà transférés sont conservés."))}
+        }else{
+            let file=fs::File::open(&local).await.map_err(err)?;
+            let mut stream=control.exec_stream(&command(Direction::Upload,&remote,Some(size))?).await?;
+            upload(&mut stream,file,remote_name(&remote)?,size,flag,|p|emit(Progress{phase:"copying",current:remote.clone(),bytes:bytes+p.bytes,total_bytes:total,done:index as _,total_items:count as _})).await?;
+            bytes+=size;
+        }
+        emit(Progress{phase:"copying",current:remote,bytes,total_bytes:total,done:(index+1) as _,total_items:count as _});
+    }
+    Ok(TransferResult{bytes,items:count as _})
+}
 pub async fn transfer(control:&RemoteControl,direction:Direction,source:&str,dest:&str,flag:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
     cancelled(flag)?;
     match direction{
         Direction::Upload=>{
             let src=local_path(source)?;let name=remote_name(dest)?;
             let m=fs::symlink_metadata(src).await.map_err(err)?;
+            if m.is_dir()&&!crate::platform::local_reparse_point(&m){return upload_directory(control,src,dest,flag,&mut emit).await;}
             if !m.is_file()||crate::platform::local_reparse_point(&m)||m.len()>MAX_BYTES{return Err("SCP : fichier local régulier requis (sans lien, maximum 1 Tio).".into())}
             let file=fs::File::open(src).await.map_err(err)?;
             if file.metadata().await.map_err(err)?.len()!=m.len(){return Err("Fichier local modifié.".into())}
