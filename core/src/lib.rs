@@ -60,7 +60,7 @@ impl Host {
         if self.identity.chars().any(|c| c.is_control()) { return Err("Chemin de clé invalide".into()); }
         // Cosmetic only; unknown identifiers fall back to the global theme.
         if self.terminal_theme.len()>64 || !self.terminal_theme.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c)) { return Err("Thème du terminal invalide".into()); }
-        if !matches!(self.icon.as_str(), ""|"debian"|"ubuntu"|"linux"|"windows"|"proxmox"|"truenas"|"docker"|"server"|"database"|"switch"|"router"|"firewall"|"access-point"|"storage"|"ups"|"hypervisor"|"archlinux"|"fedora"|"redhat"|"rockylinux"|"almalinux"|"opensuse"|"vmware"|"kubernetes") { return Err("Icône invalide".into()); }
+        if !matches!(self.icon.as_str(), ""|"debian"|"ubuntu"|"linux"|"windows"|"proxmox"|"truenas"|"docker"|"server"|"database"|"switch"|"router"|"firewall"|"access-point"|"storage"|"ups"|"hypervisor"|"archlinux"|"fedora"|"redhat"|"rockylinux"|"almalinux"|"opensuse"|"vmware"|"kubernetes"|"cisco"|"ubiquiti"|"mikrotik"|"fortinet"|"synology"|"dell"|"hp"|"lenovo"|"alpinelinux"|"linuxmint"|"freebsd"|"raspberrypi") { return Err("Icône invalide".into()); }
         if self.group.len() > 200 || self.environment.len() > 40 { return Err("Groupe ou environnement trop long".into()); }
         Ok(())
     }
