@@ -43,7 +43,7 @@ function Get-Registration {
 function Get-StartLinks {
     @(Get-ChildItem -LiteralPath $programs -Filter 'OrigamiShell.lnk' -File -Recurse -ErrorAction SilentlyContinue)
 }
-function Assert-Installed([string]$expectedVersion, [bool]$bundled) {
+function Assert-Installed([string]$expectedVersion, [bool]$bundled, [bool]$vncBundled = $false) {
     if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $uninstall -PathType Leaf)) {
         throw 'Application or uninstaller missing'
     }
@@ -63,9 +63,11 @@ function Assert-Installed([string]$expectedVersion, [bool]$bundled) {
             throw "Incorrect shortcut target: $link"
         }
     }
-    if ($bundled) {
+    if ($vncBundled) {
         if (!(Test-Path -LiteralPath (Join-Path $dir 'tigervnc/vncviewer.exe') -PathType Leaf)) { throw 'Private TigerVNC viewer missing' }
         if (Test-Path -LiteralPath (Join-Path $dir 'tigervnc/winvnc4.exe')) { throw 'Unexpected bundled VNC server' }
+    }
+    if ($bundled) {
         foreach ($name in @('ssh.exe','sftp.exe','ssh-keygen.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $dir "openssh/$name") -PathType Leaf)) {
                 throw "Private OpenSSH client missing: $name"
@@ -124,6 +126,7 @@ function Remove-Installation {
     } while ((Get-Date) -lt $deadline)
     if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstall) -or
         (Test-Path -LiteralPath (Join-Path $dir 'openssh/ssh.exe')) -or
+        (Test-Path -LiteralPath (Join-Path $dir 'tigervnc/vncviewer.exe')) -or
         @(Get-Registration).Count -ne 0 -or @(Get-StartLinks).Count -ne 0 -or
         (Test-Path -LiteralPath $desktopLink)) {
         throw 'Uninstaller left binaries, registration or shortcuts'
@@ -158,7 +161,7 @@ $hadSshd = $null -ne (Get-Service sshd -ErrorAction SilentlyContinue)
 
 Write-Host '=== Fresh installation / real GUI ==='
 Install-Setup $setupPath
-Assert-Installed $Version $true
+Assert-Installed $Version $true $true
 Assert-Gui
 Remove-Installation
 
@@ -166,18 +169,18 @@ Write-Host "=== Upgrade from the immutable $legacyVersion alpha ==="
 Invoke-WebRequest -Uri "https://github.com/Maxime3d77/Origamishell/releases/download/v${legacyVersion}-alpha/$legacyName" -OutFile $legacy
 if ((Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash -ne $legacySha) { throw 'Previous installer digest mismatch' }
 Install-Setup $legacy
-Assert-Installed $legacyVersion $legacyBundled
+Assert-Installed $legacyVersion $legacyBundled $false
 Invoke-Fixture 'seed'
 $before = @(Get-DataHashes)
 Install-Setup $setupPath
-Assert-Installed $Version $true
+Assert-Installed $Version $true $true
 Assert-DataUnchanged
 Assert-Gui
 Assert-DataUnchanged
 
 Write-Host '=== Repair / repeat installation ==='
 Install-Setup $setupPath
-Assert-Installed $Version $true
+Assert-Installed $Version $true $true
 Assert-DataUnchanged
 
 Write-Host '=== Uninstall without data deletion ==='
