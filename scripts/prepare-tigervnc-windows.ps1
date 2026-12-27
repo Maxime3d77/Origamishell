@@ -26,11 +26,15 @@ try {
         } catch { Write-Warning "TigerVNC mirror $url : $_" }
     }
     if (!$verified) { throw "No TigerVNC mirror returned the pinned SHA256 $expected" }
-    $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
-    if (!(Test-Path $seven)) { throw '7-Zip required to extract vendor installer' }
-    $extract = Join-Path $work 'extracted'
-    & $seven x $setup "-o$extract" -y | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'TigerVNC extraction failed' }
+    # TigerVNC uses Inno Setup, not an NSIS archive.
+    $extract = Join-Path $work 'installed'
+    $log = Join-Path $work 'install.log'
+    $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS',('/DIR="' + $extract + '"'),('/LOG="' + $log + '"')) -Wait -PassThru
+    if ($process.ExitCode -ne 0) {
+        if (Test-Path $log) { Get-Content $log -Tail 80 }
+        throw "TigerVNC setup failed: $($process.ExitCode)"
+    }
+    Get-ChildItem $extract -Recurse -File | Select-Object -ExpandProperty FullName | Write-Output
     $viewer = @(Get-ChildItem $extract -Recurse -File -Filter 'vncviewer.exe')
     if ($viewer.Count -ne 1) { throw 'Unexpected TigerVNC installer layout' }
     if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
@@ -39,6 +43,11 @@ try {
     Get-ChildItem $viewer[0].Directory.FullName -File -Filter '*.dll' | Copy-Item -Destination $target
     $notices = @(Get-ChildItem $extract -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE)(\.|$)' })
     foreach ($notice in $notices) { Copy-Item -LiteralPath $notice.FullName -Destination $target -Force }
-    if (!$notices.Count) { throw 'TigerVNC license missing' }
+    if (!$notices.Count) {
+        # The viewer installer may name its GPL text differently.
+        $license = @(Get-ChildItem $extract -Recurse -File | Where-Object { $_.Extension -in '.txt','.rtf' -and $_.Name -match 'license|licence|copying|gpl' })
+        foreach ($notice in $license) { Copy-Item -LiteralPath $notice.FullName -Destination $target -Force }
+        if (!$license.Count) { throw 'TigerVNC license missing; inspect installed file listing' }
+    }
     Set-Content (Join-Path $target 'ORIGAMISHELL-VENDOR.txt') "TigerVNC $version; SHA256 $expected; https://github.com/TigerVNC/tigervnc ; GPL source: https://github.com/TigerVNC/tigervnc/tree/v$version"
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }
