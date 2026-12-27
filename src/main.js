@@ -300,13 +300,15 @@ async function refreshDependencies(){
   for(const d of statuses){
    const item=el('div','dependency-row'), description=el('div','dependency-name');
    description.append(el('strong','',d.name),el('small','',d.feature));
+   if(d.version)description.append(el('small','',d.version));
+   if(d.path){const location=el('small','',d.path);location.title=d.path;location.style.overflowWrap='anywhere';description.append(location);}
    const tag=el('span',d.available?'dependency-ok':'dependency-missing',d.available?'Disponible':'Manquant');
    item.append(description,tag);
    list.append(item);
   }
   if(statuses.some(d=>!d.available&&d.action==='linux'))list.append(el('small','','Sur Linux : relancez l’installateur Linux de la release (ou sudo apt install ./OrigamiShell…deb sur Debian/Ubuntu/Mint).'));
   if(statuses.some(d=>!d.available&&d.action==='vnc_windows'))list.append(el('small','','VNC : installez TigerVNC depuis tigervnc.org (client uniquement).'));
-  if(statuses.some(d=>!d.available&&d.action==='windows_install'))list.append(el('small','','Client OpenSSH intégré absent : réinstallez le setup complet depuis les Releases GitHub.'));
+  if(statuses.some(d=>!d.available&&d.action==='windows_install'))list.append(el('small','','Composant Windows intégré absent : réinstallez le setup complet depuis les Releases GitHub.'));
   if(statuses.some(d=>!d.available&&d.action==='windows'))list.append(el('small','','Vérifiez les fonctionnalités Windows et les mises à jour du système. Ces composants font partie de Windows.'));
  }catch(e){message.textContent=String(e);}
 }
