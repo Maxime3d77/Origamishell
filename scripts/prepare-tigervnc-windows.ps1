@@ -1,0 +1,28 @@
+# Stage the pinned TigerVNC viewer privately; never install a VNC server.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$target = Join-Path $root 'src-tauri\vendor\tigervnc'
+$version = '1.16.2'
+$expected = '96A0117C8D0D55EA2E2C20E3D9D9A798011DA8C5A813A35CD0B9E006D58BB7F4'
+$work = Join-Path ([IO.Path]::GetTempPath()) ('origami-vnc-' + [Guid]::NewGuid())
+New-Item -ItemType Directory -Path $work | Out-Null
+try {
+    $setup = Join-Path $work 'tigervnc.exe'
+    Invoke-WebRequest -Uri "https://sourceforge.net/projects/tigervnc/files/stable/$version/tigervnc64-$version.exe/download" -OutFile $setup
+    if ((Get-FileHash -Algorithm SHA256 $setup).Hash -ne $expected) { throw 'TigerVNC SHA256 mismatch' }
+    $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+    if (!(Test-Path $seven)) { throw '7-Zip required to extract vendor installer' }
+    $extract = Join-Path $work 'extracted'
+    & $seven x $setup "-o$extract" -y | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'TigerVNC extraction failed' }
+    $viewer = @(Get-ChildItem $extract -Recurse -File -Filter 'vncviewer.exe')
+    if ($viewer.Count -ne 1) { throw 'Unexpected TigerVNC installer layout' }
+    if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
+    Copy-Item -LiteralPath $viewer[0].FullName -Destination $target
+    Get-ChildItem $viewer[0].Directory.FullName -File -Filter '*.dll' | Copy-Item -Destination $target
+    $notices = @(Get-ChildItem $extract -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE)(\.|$)' })
+    foreach ($notice in $notices) { Copy-Item -LiteralPath $notice.FullName -Destination $target -Force }
+    if (!$notices.Count) { throw 'TigerVNC license missing' }
+    Set-Content (Join-Path $target 'ORIGAMISHELL-VENDOR.txt') "TigerVNC $version; SHA256 $expected; https://github.com/TigerVNC/tigervnc ; GPL source: https://github.com/TigerVNC/tigervnc/tree/v$version"
+} finally { Remove-Item -LiteralPath $work -Recurse -Force }
