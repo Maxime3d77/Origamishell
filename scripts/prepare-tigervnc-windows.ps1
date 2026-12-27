@@ -8,8 +8,24 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('origami-vnc-' + [Guid]::NewGuid()
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
     $setup = Join-Path $work 'tigervnc.exe'
-    Invoke-WebRequest -Uri "https://sourceforge.net/projects/tigervnc/files/stable/$version/tigervnc64-$version.exe/download" -OutFile $setup
-    if ((Get-FileHash -Algorithm SHA256 $setup).Hash -ne $expected) { throw 'TigerVNC SHA256 mismatch' }
+    $urls = @(
+        "https://downloads.sourceforge.net/project/tigervnc/stable/$version/tigervnc64-$version.exe",
+        "https://master.dl.sourceforge.net/project/tigervnc/stable/$version/tigervnc64-$version.exe",
+        "https://sourceforge.net/projects/tigervnc/files/stable/$version/tigervnc64-$version.exe/download"
+    )
+    $verified = $false
+    foreach ($url in $urls) {
+        try {
+            if (Test-Path $setup) { Remove-Item -LiteralPath $setup -Force }
+            & curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 180 --output $setup $url
+            if ($LASTEXITCODE -ne 0) { throw "Download failed: $LASTEXITCODE" }
+            $actual = (Get-FileHash -Algorithm SHA256 $setup).Hash
+            if ($actual -ne $expected) { throw "SHA256 mismatch: $actual; bytes: $((Get-Item $setup).Length)" }
+            $verified = $true
+            break
+        } catch { Write-Warning "TigerVNC mirror $url : $_" }
+    }
+    if (!$verified) { throw "No TigerVNC mirror returned the pinned SHA256 $expected" }
     $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
     if (!(Test-Path $seven)) { throw '7-Zip required to extract vendor installer' }
     $extract = Join-Path $work 'extracted'
