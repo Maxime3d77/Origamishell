@@ -350,7 +350,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   sq('scp-browse').onclick=()=>{sq('scp-browser').hidden=false;browseSafe(parent(sq('scp-remote').value||'/'));};
   sq('scp-go').onclick=()=>browseSafe(sq('scp-dir').value);
   sq('scp-up').onclick=()=>browseSafe(parent(sq('scp-dir').value));
-  sq('scp-use-dir').onclick=()=>{if(scpRun)return;if(sq('scp-direction').value==='download'){const path=sq('scp-dir').value;if(path==='/'){sq('scp-error').textContent='Choisissez un sous-dossier distant.';return;}sq('scp-kind').value='directory';sq('scp-remote').value=path;sq('scp-local').value='';return;}const local=sq('scp-local').value.replaceAll('\\\\','/').replace(/\\/$/,'');const name=local.split('/').at(-1);if(!name){sq('scp-error').textContent='Choisissez d’abord la source locale.';return;}sq('scp-remote').value=join(sq('scp-dir').value,name);};
+  sq('scp-use-dir').onclick=()=>{if(scpRun)return;if(sq('scp-direction').value==='download'){const path=sq('scp-dir').value;if(path==='/'){sq('scp-error').textContent='Choisissez un sous-dossier distant.';return;}sq('scp-kind').value='directory';sq('scp-remote').value=path;sq('scp-local').value='';return;}const local=sq('scp-local').value.split(String.fromCharCode(92)).join('/');const name=local.split('/').filter(Boolean).at(-1);if(!name){sq('scp-error').textContent='Choisissez d’abord la source locale.';return;}sq('scp-remote').value=join(sq('scp-dir').value,name);};
   let queueRunning=false,queueStop=false,queue=[],dragSide=null;
   const selections={local:new Map(),remote:new Map()};
   function renderQueue(){
