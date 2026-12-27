@@ -252,6 +252,13 @@ fn install_deb(asset:&Asset,release:&Release,installation:&Installation,mut prog
             return Ok(Installed{path:path.to_string_lossy().into_owned(),backup:None,installed:false,kind:"deb".into(),message:Some(format!("{e}. Le paquet vérifié est disponible pour une installation manuelle."))})
         }
     };
+    // No graphical polkit agent: use the system terminal for sudo authentication.
+    // Do not retry an explicit cancellation (126); never collect passwords here.
+    let outcome=if installation.method=="apt" && outcome.as_ref().is_ok_and(|o|o.status.code()==Some(127)) && Path::new("/usr/bin/x-terminal-emulator").is_file() && Path::new("/usr/bin/sudo").is_file() {
+        verify(&path,asset)?;
+        deb_metadata(&path,&release.version)?;
+        Command::new("/usr/bin/x-terminal-emulator").args(["-e","/usr/bin/sudo",APT,"--yes","--no-remove","install"]).arg(&path).stdin(Stdio::null()).output()
+    }else{outcome};
     let installed=installed_deb_version().is_ok_and(|v|v==release.version);
     if installed {
         return Ok(Installed{path:target.to_string_lossy().into_owned(),backup:None,installed:true,kind:"deb".into(),message:None})
