@@ -279,6 +279,20 @@ async fn key_auth(handle:&mut client::Handle<Handler>,user:&str,key:&str,passphr
     let hash=handle.best_supported_rsa_hash().await.map_err(err)?.flatten();
     handle.authenticate_publickey(user.to_owned(),PrivateKeyWithHashAlg::new(Arc::new(parsed),hash)).await.map_err(|_|"Authentification SSH par clé impossible".into())
 }
+// Shell output can arrive before the channel request acknowledgement.
+async fn shell_reply(ch:&mut NativeChannel,early:&mut Vec<ChannelMsg>)->Result<()>{
+    timeout(CHANNEL_TIMEOUT,async{
+        loop{match ch.wait().await{
+            Some(ChannelMsg::Success)=>return Ok(()),
+            Some(ChannelMsg::WindowAdjusted{..})=>{},
+            Some(msg @ (ChannelMsg::Data{..}|ChannelMsg::ExtendedData{..}))=>{
+                if early.len()>=256{return Err("Sortie SSH initiale trop volumineuse".into())}
+                early.push(msg);
+            },
+            _=>return Err("Le serveur a refusé la demande de terminal SSH".into())
+        }}
+    }).await.map_err(|_|"Délai de réponse du terminal SSH dépassé".to_string())?
+}
 async fn reply(ch:&mut NativeChannel)->Result<()>{
     timeout(CHANNEL_TIMEOUT,async{
         loop{match ch.wait().await{
@@ -291,7 +305,7 @@ async fn reply(ch:&mut NativeChannel)->Result<()>{
 
 enum Control{Write(String),Resize(u16,u16)}
 struct Session{conn:Arc<Connection>,input:mpsc::Sender<Control>,host:Host,stop:watch::Sender<bool>}
-enum Transport{Shell(NativeChannel),Sftp(sftp_console::Console)}
+enum Transport{Shell(NativeChannel,Vec<ChannelMsg>),Sftp(sftp_console::Console)}
 #[derive(Default)]
 struct NativeState {
     active:HashMap<String,Arc<Session>>,
@@ -353,13 +367,14 @@ impl NativeSessions{
                     return Ok(Transport::Sftp(sftp_console::Console::open(conn.clone(),host.clone()).await?))
                 }
                 let mut ch=conn.channel().await?;
+                let mut early=Vec::new();
                 let dims=crate::dimensions(req.rows,req.cols);
                 ch.request_pty(true,"xterm-256color",u32::from(dims.cols),u32::from(dims.rows),0,0,&[(russh::Pty::ECHO,1)]).await.map_err(err)?;
-                reply(&mut ch).await?;
+                shell_reply(&mut ch,&mut early).await?;
                 if host.tmux{ch.exec(true,crate::tmux_command(&host.id).into_bytes()).await.map_err(err)?;}
                 else{ch.request_shell(true).await.map_err(err)?;}
-                reply(&mut ch).await?;
-                Ok::<_,String>(Transport::Shell(ch))
+                shell_reply(&mut ch,&mut early).await?;
+                Ok::<_,String>(Transport::Shell(ch,early))
             }.await;
             match result{Ok(ch)=>Ok((conn,ch)),Err(e)=>{conn.disconnect().await;Err(e)}}
                 }=>result
@@ -385,7 +400,10 @@ impl NativeSessions{
             let code=tokio::select!{
                 _=stopped.changed()=>Ok(Some(0)),
                 result=async{match channel{
-                    Transport::Shell(ch)=>terminal(ch,rx,&mut sink).await,
+                    Transport::Shell(ch,early)=>{
+                        for msg in early{if let ChannelMsg::Data{data}|ChannelMsg::ExtendedData{data,..}=msg{sink(TerminalEvent::Data{base64:STANDARD.encode(data)});}}
+                        terminal(ch,rx,&mut sink).await
+                    },
                     Transport::Sftp(console)=>console.run(rx,&mut sink).await
                 }}=>result,
             };
