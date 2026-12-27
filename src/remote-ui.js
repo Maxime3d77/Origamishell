@@ -276,7 +276,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   scp.classList.add('scp-dialog');
   scp.insertAdjacentHTML('beforeend',`<div class="scp-fields"><p id="scp-connection"></p>
     <label>Sens du transfert<select id="scp-direction"><option value="upload">Envoyer vers le serveur</option><option value="download">Télécharger depuis le serveur</option></select></label>
-    <label>Fichier local<div class="cloud-path"><input id="scp-local" readonly placeholder="Choisir un fichier"><button id="scp-pick" class="secondary-btn">Parcourir…</button></div></label>
+    <label>Type de source<select id="scp-kind"><option value="file">Fichier</option><option value="directory">Dossier (envoi uniquement)</option></select></label><label>Source / destination locale<div class="cloud-path"><input id="scp-local" readonly placeholder="Choisir un fichier"><button id="scp-pick" class="secondary-btn">Parcourir…</button></div></label>
     <label>Chemin absolu du fichier distant<input id="scp-remote" placeholder="/var/tmp/fichier.txt" maxlength="8192"></label>
     <small>Fichiers individuels, sans écrasement. Serveur POSIX avec OpenSSH scp et, pour l'envoi, mktemp et ln -T. Les mêmes règles SSH et de vérification d'hôte s'appliquent.</small>
     <div class="cloud-actions"><button id="scp-start" class="primary-btn">Transférer</button><button id="scp-cancel" class="secondary-btn" disabled>Annuler</button></div>
@@ -285,16 +285,17 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   const sq=id=>scp.querySelector('#'+id);
   let scpRun=null,scpTab=null;
   function scpBusy(b){
-    for(const id of ['scp-direction','scp-pick','scp-remote','scp-start'])sq(id).disabled=b;
+    for(const id of ['scp-direction','scp-kind','scp-pick','scp-remote','scp-start'])sq(id).disabled=b;
     sq('scp-cancel').disabled=!b;scp.querySelector('.dialog-head button').disabled=b;
   }
   scp.addEventListener('cancel',e=>{if(scpRun)e.preventDefault();});
-  sq('scp-direction').onchange=()=>{sq('scp-local').value='';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;};
+  sq('scp-kind').onchange=()=>{sq('scp-local').value='';};
+  sq('scp-direction').onchange=()=>{sq('scp-kind').value='file';sq('scp-kind').querySelector('[value=directory]').disabled=sq('scp-direction').value==='download';sq('scp-local').value='';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;};
   sq('scp-pick').onclick=async()=>{
     try{
       const direction=sq('scp-direction').value;
       const name=sq('scp-remote').value.split('/').filter(Boolean).at(-1);
-      const path=direction==='upload'?await pickFile({directory:false,multiple:false,title:'Fichier à envoyer en SCP'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
+      const path=direction==='upload'?await pickFile({directory:sq('scp-kind').value==='directory',multiple:false,title:'Source à envoyer en SCP'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
       if(typeof path==='string'&&scp.open&&!scpRun)sq('scp-local').value=path;
     }catch(e){sq('scp-error').textContent=String(e);}
   };
@@ -302,7 +303,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     if(scpRun)return;
     const direction=sq('scp-direction').value,local=sq('scp-local').value,remote=sq('scp-remote').value;
     sq('scp-error').textContent='';
-    if(!local||!remote.startsWith('/')||remote.endsWith('/')||/[\x00-\x1f\x7f]/.test(remote)){sq('scp-error').textContent='Choisissez un fichier local et indiquez un chemin distant absolu complet.';return;}
+    if(!local||!remote.startsWith('/')||remote.endsWith('/')||/[\x00-\x1f\x7f]/.test(remote)){sq('scp-error').textContent='Choisissez une source ou destination locale et indiquez un chemin distant absolu complet.';return;}
     let sessionId;try{sessionId=sessionFor(scpTab);}catch(e){sq('scp-error').textContent=String(e);return;}
     if(!confirm((direction==='upload'?'Envoyer vers ':'Télécharger depuis ')+scpTab.host.username+'@'+scpTab.host.address+' : '+remote+' ?\nAucun fichier existant ne sera écrasé.'))return;
     const transferId=crypto.randomUUID();scpRun=transferId;scpBusy(true);sq('scp-progress').removeAttribute('value');sq('scp-status').textContent='Ouverture du canal SCP…';
@@ -320,7 +321,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       if(!isDesktop)throw Error('SCP nécessite OrigamiShell desktop.');
       const tab=activeTab();sessionFor(tab);scpTab=tab;
       sq('scp-connection').textContent=tab.host.username+'@'+tab.host.address+':'+tab.host.port;
-      sq('scp-local').value='';sq('scp-remote').value='';sq('scp-direction').value='upload';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;scpBusy(false);
+      sq('scp-local').value='';sq('scp-remote').value='';sq('scp-direction').value='upload';sq('scp-kind').value='file';sq('scp-kind').querySelector('[value=directory]').disabled=false;sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;scpBusy(false);
       scp.showModal();
     }catch(e){notify(String(e),true);}
   }
