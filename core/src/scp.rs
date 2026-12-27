@@ -189,6 +189,57 @@ async fn upload_directory(control:&RemoteControl,src:&Path,dest:&str,flag:&Atomi
     }
     Ok(TransferResult{bytes,items:count as _})
 }
+// Validate the complete remote manifest before creating any local entries.
+fn manifest(text:&str,dest:&Path)->Result<Vec<(String,std::path::PathBuf,bool,u64)>>{
+    let mut fields=text.split('\0').collect::<Vec<_>>();
+    if fields.pop()!=Some("")||fields.len()%3!=0||fields.len()/3>10000{return Err("Manifest SCP invalide".into())}
+    let mut seen=std::collections::HashSet::new();let mut dirs=std::collections::HashSet::new();
+    let mut entries=Vec::new();let mut total=0u64;
+    for row in fields.chunks_exact(3){
+        let rel=row[2];let directory=row[0]=="d";
+        if !directory&&row[0]!="f"{return Err("Lien ou fichier spécial distant refusé".into())}
+        let mut local=dest.to_path_buf();
+        if rel!="."{
+            let parts=rel.split('/').collect::<Vec<_>>();
+            if parts.len()>64||parts.iter().any(|n|n.is_empty()||matches!(*n,"."|"..")||n.contains('\\')||n.chars().any(char::is_control)){return Err("Nom distant SCP dangereux".into())}
+            for part in parts{local.push(part);}
+            let parent=rel.rsplit_once('/').map(|(p,_)|p).unwrap_or(".");
+            if !dirs.contains(parent){return Err("Parent SCP absent".into())}
+        }else if !directory||!entries.is_empty(){return Err("Racine SCP invalide".into())}
+        crate::platform::validate_local_path(&local)?;
+        let key=if cfg!(windows){local.to_string_lossy().to_lowercase()}else{local.to_string_lossy().into_owned()};
+        if !seen.insert(key){return Err("Collision de noms SCP".into())}
+        let size=if directory{0}else{row[1].parse::<u64>().map_err(err)?};
+        total=total.checked_add(size).filter(|n|*n<=MAX_BYTES).ok_or("Taille totale SCP excessive")?;
+        if directory{dirs.insert(rel);}
+        entries.push((rel.to_owned(),local,directory,size));
+    }
+    if entries.is_empty(){return Err("Manifest SCP vide".into())}
+    Ok(entries)
+}
+async fn download_directory(control:&RemoteControl,source:&str,dest:&Path,flag:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
+    let cmd=format!("LC_ALL=C; p={}; [ -d \"$p\" ] && [ ! -L \"$p\" ] && cd \"$p\" && find . -printf '%y\\0%s\\0%P\\0'",shell_quote(source));
+    let result=control.exec(&cmd).await?;
+    if result.code!=Some(0){return Err("Inventaire SCP distant impossible (GNU find requis)".into())}
+    // GNU find emits an empty relative path for the root.
+    let root_end=result.stdout.find("\0\0").ok_or("Racine SCP absente")?;
+    let mut raw=result.stdout;raw.insert(root_end+1,'.');
+    let entries=manifest(&raw,dest)?;
+    let total=entries.iter().map(|e|e.3).sum::<u64>();let count=entries.len();let mut bytes=0u64;
+    for (index,(rel,local,directory,size)) in entries.into_iter().enumerate(){
+        cancelled(flag)?;
+        if directory{fs::create_dir(&local).await.map_err(err)?;}
+        else{
+            let remote=format!("{source}/{rel}");
+            let mut stream=control.exec_stream(&command(Direction::Download,&remote,None)?).await?;
+            let result=download(&mut stream,&local,remote_name(&remote)?,flag,|p|emit(Progress{phase:"copying",current:remote.clone(),bytes:bytes+p.bytes,total_bytes:total,done:index as _,total_items:count as _})).await?;
+            if result.bytes!=size{return Err("Taille distante modifiée pendant le SCP".into())}
+            bytes+=result.bytes;
+        }
+        emit(Progress{phase:"copying",current:rel,bytes,total_bytes:total,done:(index+1) as _,total_items:count as _});
+    }
+    Ok(TransferResult{bytes,items:count as _})
+}
 pub async fn transfer(control:&RemoteControl,direction:Direction,source:&str,dest:&str,flag:&AtomicBool,mut emit:impl FnMut(Progress))->Result<TransferResult>{
     cancelled(flag)?;
     match direction{
@@ -205,6 +256,10 @@ pub async fn transfer(control:&RemoteControl,direction:Direction,source:&str,des
         Direction::Download=>{
             let name=remote_name(source)?;let dst=local_path(dest)?;
             match fs::symlink_metadata(dst).await{Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Ok(_)=>return Err("Destination locale déjà existante.".into()),Err(e)=>return Err(err(e))}
+            let kind=control.exec(&format!("p={}; if [ -L \"$p\" ]; then exit 1; elif [ -d \"$p\" ]; then printf d; elif [ -f \"$p\" ]; then printf f; else exit 1; fi",shell_quote(source))).await?;
+            if kind.code!=Some(0){return Err("Source SCP inaccessible ou lien refusé".into())}
+            if kind.stdout=="d"{return download_directory(control,source,dst,flag,&mut emit).await;}
+            if kind.stdout!="f"{return Err("Type SCP distant inattendu".into())}
             let mut stream=control.exec_stream(&command(direction,source,None)?).await?;
             download(&mut stream,dst,name,flag,&mut emit).await
         }
