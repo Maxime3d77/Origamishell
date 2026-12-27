@@ -295,8 +295,8 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     try{
       const direction=sq('scp-direction').value;
       const name=sq('scp-remote').value.split('/').filter(Boolean).at(-1);
-      const path=direction==='upload'?await pickFile({directory:sq('scp-kind').value==='directory',multiple:false,title:'Source à envoyer en SCP'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
-      if(typeof path==='string'&&scp.open&&!scpRun)sq('scp-local').value=path;
+      const path=direction==='upload'?await pickFile({directory:sq('scp-kind').value==='directory',multiple:false,title:'Source à envoyer en SCP'}):sq('scp-kind').value==='directory'?await pickFile({directory:true,multiple:false,title:'Dossier parent de destination'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
+      if(typeof path==='string'&&scp.open&&!queueRunning)sq('scp-local').value=direction==='download'&&sq('scp-kind').value==='directory'&&name?join(path,name):path;
     }catch(e){sq('scp-error').textContent=String(e);}
   };
   let localGeneration=0;
@@ -311,7 +311,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       for(const entry of data.entries){
         if(!['directory','file'].includes(entry.kind))continue;
         const b=button((entry.kind==='directory'?'📁 ':'📄 ')+entry.name,()=>{
-          if(scpRun)return;
+          if(scpRun||queueRunning)return;
           if(entry.kind==='directory'){browseLocal(entry.path);return;}
           if(sq('scp-direction').value==='upload'){sq('scp-kind').value='file';sq('scp-local').value=entry.path;}
         });
