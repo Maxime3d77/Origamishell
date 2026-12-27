@@ -60,7 +60,7 @@ impl Host {
         if self.identity.chars().any(|c| c.is_control()) { return Err("Chemin de clé invalide".into()); }
         // Cosmetic only; unknown identifiers fall back to the global theme.
         if self.terminal_theme.len()>64 || !self.terminal_theme.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c)) { return Err("Thème du terminal invalide".into()); }
-        if !matches!(self.icon.as_str(), ""|"debian"|"ubuntu"|"linux"|"windows"|"proxmox"|"truenas"|"docker"|"server"|"database") { return Err("Icône invalide".into()); }
+        if !matches!(self.icon.as_str(), ""|"debian"|"ubuntu"|"linux"|"windows"|"proxmox"|"truenas"|"docker"|"server"|"database"|"switch"|"router"|"firewall"|"access-point"|"storage"|"ups"|"hypervisor"|"archlinux"|"fedora"|"redhat"|"rockylinux"|"almalinux"|"opensuse"|"vmware"|"kubernetes"|"cisco"|"ubiquiti"|"mikrotik"|"fortinet"|"synology"|"dell"|"hp"|"lenovo"|"alpinelinux"|"linuxmint"|"freebsd"|"raspberrypi") { return Err("Icône invalide".into()); }
         if self.group.len() > 200 || self.environment.len() > 40 { return Err("Groupe ou environnement trop long".into()); }
         Ok(())
     }
@@ -79,12 +79,12 @@ pub struct Config {
     pub hosts: Vec<Host>, pub workspaces: Vec<Workspace>, pub theme: String,
     pub font_size: u16, pub language: String,
     pub snippets: Vec<Snippet>, pub custom_themes: Vec<CustomTheme>, pub compact_mode: bool, pub sidebar_width: u16, pub split_ratio: u8,
-    pub smart_colors: bool, pub auto_reconnect: bool, pub crt_effects: bool,
+    pub smart_colors: bool, pub auto_reconnect: bool, pub copy_selection: bool, pub crt_effects: bool,
     pub vault_idle_minutes: u16, pub cloud_url: String, pub cloud_username: String, pub cloud_mode: String, pub cloud_folder: String, pub cloud_login_url: String, pub cloud_auto_backup: bool, pub cloud_keep_versions: u16, pub cloud_quantum_required:bool, pub cloud_sync_minutes:u16,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0, cloud_quantum_required:false, cloud_sync_minutes:0 }
+        Self { snippets: vec![], custom_themes: vec![], compact_mode: false, sidebar_width: 260, split_ratio: 50, hosts: vec![], workspaces: vec![], theme: "midnight".into(), font_size: 14, language: "fr".into(), smart_colors: true, auto_reconnect: false, copy_selection: true, crt_effects: false, vault_idle_minutes: 30, cloud_url: String::new(), cloud_username: String::new(), cloud_mode: "nextcloud".into(), cloud_folder: String::new(), cloud_login_url: String::new(), cloud_auto_backup: false, cloud_keep_versions: 0, cloud_quantum_required:false, cloud_sync_minutes:0 }
     }
 }
 impl Config {
