@@ -6,7 +6,7 @@ use crate::{err,Result};
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub struct Viewport {pub x:i32,pub y:i32,pub width:u16,pub height:u16,pub visible:bool}
 impl Viewport {
-    fn valid(self)->bool{self.x>=0&&self.y>=0&&self.x<=32767&&self.y<=32767&&self.width>0&&self.height>0&&self.width<=8192&&self.height<=8192}
+    pub(crate) fn valid(self)->bool{self.x>=0&&self.y>=0&&self.x<=32767&&self.y<=32767&&self.width>0&&self.height>0&&self.width<=8192&&self.height<=8192}
 }
 pub(crate) struct Embedded {conn:RustConnection,window:Window,parent:Window,shown:bool,last:Option<Viewport>}
 fn main_window(conn:&RustConnection)->Option<Window>{
@@ -63,6 +63,69 @@ impl Embedded {
         }else if self.shown{self.conn.unmap_window(self.window).map_err(err)?.check().map_err(err)?;self.shown=false;}
         self.last=Some(rect);
         self.conn.flush().map_err(err)
+    }
+}
+/// TigerVNC lacks FreeRDP's parent-window option. Attach only the authenticated
+/// desktop window (PID, exact WM_CLASS and viewer title), never its native dialogs.
+pub(crate) struct VncEmbedded{viewport:Embedded,child:Option<Window>,attempts:u8}
+impl VncEmbedded{
+    pub(crate) fn new(mut rect:Viewport)->Result<Self>{
+        rect.visible=false;Ok(Self{viewport:Embedded::new(rect)?,child:None,attempts:0})
+    }
+    fn find(&self,pid:u32)->Option<Window>{
+        let conn=&self.viewport.conn;
+        let atom=|name:&[u8]|conn.intern_atom(false,name).ok()?.reply().ok().map(|r|r.atom);
+        let list=atom(b"_NET_CLIENT_LIST")?;let pid_atom=atom(b"_NET_WM_PID")?;let title=atom(b"_NET_WM_NAME")?;
+        for screen in &conn.setup().roots{
+            let reply=conn.get_property(false,screen.root,list,AtomEnum::WINDOW,0,8192).ok()?.reply().ok()?;
+            let Some(windows)=reply.value32() else{continue};
+            for w in windows{
+                let owned=conn.get_property(false,w,pid_atom,AtomEnum::CARDINAL,0,1).ok().and_then(|r|r.reply().ok()).and_then(|r|r.value32().and_then(|mut v|v.next()))==Some(pid);
+                if !owned{continue}
+                let class=conn.get_property(false,w,AtomEnum::WM_CLASS,AtomEnum::STRING,0,128).ok().and_then(|r|r.reply().ok()).map(|r|r.value).unwrap_or_default();
+                if !class.split(|b|*b==0).any(|s|s.eq_ignore_ascii_case(b"vncviewer")){continue}
+                let transient=conn.get_property(false,w,AtomEnum::WM_TRANSIENT_FOR,AtomEnum::WINDOW,0,1).ok().and_then(|r|r.reply().ok()).is_some_and(|r|r.value32().is_some_and(|mut v|v.next().is_some()));
+                if transient{continue}
+                let mut name=conn.get_property(false,w,title,AtomEnum::ANY,0,512).ok().and_then(|r|r.reply().ok()).map(|r|r.value).unwrap_or_default();
+                if name.is_empty(){name=conn.get_property(false,w,AtomEnum::WM_NAME,AtomEnum::ANY,0,512).ok().and_then(|r|r.reply().ok()).map(|r|r.value).unwrap_or_default();}
+                if crate::vnc::desktop_window_title(&String::from_utf8_lossy(&name)){return Some(w)}
+            }
+        }
+        None
+    }
+    pub(crate) fn update(&mut self,mut rect:Viewport,pid:u32)->Result<bool>{
+        if !rect.valid(){return Err("Zone VNC intégrée invalide".into())}
+        let mut attached=false;
+        if let Some(child)=self.child{
+            let still_owned={
+                let conn=&self.viewport.conn;
+                let atom=conn.intern_atom(false,b"_NET_WM_PID").map_err(err)?.reply().map_err(err)?.atom;
+                conn.get_property(false,child,atom,AtomEnum::CARDINAL,0,1).ok().and_then(|r|r.reply().ok()).and_then(|r|r.value32().and_then(|mut v|v.next()))==Some(pid)&&
+                conn.query_tree(child).ok().and_then(|r|r.reply().ok()).is_some_and(|r|r.parent==self.viewport.window)
+            };
+            if !still_owned{self.child=None;}
+        }
+        if self.child.is_none(){
+            if let Some(child)=self.find(pid){
+                if self.attempts>=3{return Err("Le gestionnaire de fenêtres refuse l’intégration VNC. Utilisez le mode séparé.".into())}
+                self.attempts+=1;
+                // The window manager may withdraw the old frame asynchronously.
+                let conn=&self.viewport.conn;
+                conn.reparent_window(child,self.viewport.window,0,0).map_err(err)?.check().map_err(err)?;
+                conn.map_window(child).map_err(err)?.check().map_err(err)?;
+                conn.flush().map_err(err)?;
+                self.child=Some(child);attached=true;
+            }
+        }
+        if self.child.is_none(){rect.visible=false;}
+        if let Some(child)=self.child.filter(|_|rect.visible){
+            let conn=&self.viewport.conn;
+            if conn.get_window_attributes(child).ok().and_then(|r|r.reply().ok()).is_some_and(|r|r.map_state==x11rb::protocol::xproto::MapState::UNMAPPED){
+                conn.map_window(child).map_err(err)?.check().map_err(err)?;
+            }
+        }
+        self.viewport.update(rect,self.child.map(|_|pid))?;
+        Ok(attached)
     }
 }
 impl Drop for Embedded{fn drop(&mut self){let _=self.conn.destroy_window(self.window);let _=self.conn.flush();}}

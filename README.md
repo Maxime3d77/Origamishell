@@ -57,6 +57,11 @@ Ces nouveautés doivent passer la recette CI et les essais sur des serveurs rée
 - **Glisser-déposer natif** : fichiers et dossiers depuis l'explorateur Windows/Linux vers le panneau distant SFTP ou le terminal SSH. Vérification du chemin et du droit d'écriture sur le canal authentifié avant le transfert, progression et annulation. Aucun écrasement ni suivi de liens symboliques.
 - **VNC** : options par profil pour presse-papiers texte, lecture seule et plein écran, toujours via TigerVNC et sa validation du certificat. L'affichage dans un onglet et l'intégration complète du client Windows restent à réaliser.
 
+### Nouveautés 0.8.3-alpha
+
+- **VNC intégré dans un onglet** : rattachement au bureau TigerVNC sous Windows et Linux X11/XWayland, redimensionnement avec l’onglet, masquage lors des changements d’onglet et des dialogues. Les invites de certificat et d’authentification restent natives. Fenêtre séparée disponible en secours.
+- **SCP historique indépendant de SFTP** : transfert de fichiers individuels dans les deux sens via un canal SSH exec sans PTY. Progression, annulation et refus d’écrasement. Le serveur requiert OpenSSH scp et un shell POSIX ; l’envoi utilise mktemp, stat et ln -T (GNU coreutils), avec publication atomique sans écrasement.
+
 ## Installation
 
 Aucun compilateur requis pour utiliser les paquets de release. Vérifiez la provenance et les sommes SHA-256 avant lancement.
@@ -169,7 +174,24 @@ La planification ne fonctionne que lorsque l'application est ouverte et inactive
 - Vérifiez l'hôte et le répertoire de destination dans la confirmation. Le compte du canal de transfert est celui de la connexion SSH d'origine, pas celui d'un `sudo`, `su` ou SSH imbriqué.
 - OrigamiShell teste la création/suppression d'un fichier vide temporaire `.origamishell-write-test-…` avant un nouveau transfert. En cas d'échec (permissions, quota, lecture seule ou coupure), consultez le message. Une coupure peut laisser cette sonde vide ; vérifiez son emplacement avant suppression. Aucun fichier existant n'est écrasé.
 
-SCP (protocole historique) n'est pas encore implémenté ; le dépôt utilise exclusivement SFTP.
+Le dépôt direct dans le terminal continue à utiliser SFTP pour les fichiers et dossiers. Le transfert SCP individuel est accessible séparément dans la barre de la session SSH.
+
+## Bureau VNC en onglet
+
+1. Créez ou modifiez le profil VNC. **Intégrer le bureau dans un onglet** est activé par défaut ; vous pouvez choisir la fenêtre séparée.
+2. Connectez-vous et répondez aux demandes de TigerVNC (Alt+Tab si elles sont masquées). Vérifiez toujours le certificat TLS. Le bureau authentifié est rattaché à l’onglet ; les fenêtres de dialogue ne sont pas rattachées.
+3. Utilisez **Basculer fenêtre / onglet** pour changer de mode (reconnexion nécessaire). Le plein écran s’applique uniquement à la fenêtre séparée.
+
+Sous Linux, l’intégration exige X11/XWayland et la prise en charge du gestionnaire de fenêtres ; sous Wayland natif, utilisez la fenêtre séparée. Sous Windows, TigerVNC doit être installé ; la recette sur serveur réel et le bundling de l’exécutable restent à valider. L’intégration n’affaiblit pas l’authentification ni la vérification des certificats.
+
+## Transfert SCP sans SFTP
+
+Ouvrez une session SSH et cliquez sur **Transfert SCP** dans sa barre d’outils. Choisissez le sens, le fichier local et le chemin distant absolu complet, puis confirmez. C’est le protocole SCP historique (`scp -t` / `scp -f` côté serveur), pas le mode SCP moderne utilisant SFTP. Il est donc utilisable même si le sous-système SFTP est désactivé, lorsque l'exécution distante est autorisée.
+
+- Le canal natif SSH ou le socket ControlMaster est réutilisé ; le mode OpenSSH Windows avancé applique les mêmes restrictions d’authentification et de vérification d’hôte.
+- Fichiers réguliers individuels, maximum 1 Tio et délai maximal d’une heure ; pas de reprise ni de copie récursive par SCP dans cette version. SFTP reste recommandé pour ces fonctions.
+- Envoi : dossier de staging privé et publication sans écrasement par lien physique atomique (OpenSSH scp, shell POSIX et GNU coreutils `mktemp`, `stat`, `ln -T`, système de fichiers compatible). Téléchargement : validation de l’en-tête et du nom attendu, fichier temporaire local puis publication sans écrasement.
+- Si une annulation ou une coupure intervient près de la publication, contrôlez la destination ; un dossier temporaire `.origamishell-scp.*` peut subsister côté distant. Ne supprimez que les fichiers temporaires liés à votre transfert.
 
 ## Copier-coller dans une session RDP
 
@@ -215,7 +237,7 @@ Installez au préalable Node.js et Rust stables ainsi que les dépendances de co
 ### Feuille de route
 
 - Stabiliser la synchronisation Nextcloud automatique, la reprise SFTP, le glisser-déposer natif et la fusion granulaire.
-- Priorité : VNC dans l’onglet et client Windows autonome, puis SCP (compatibilité indépendante du SFTP).
+- Stabiliser le VNC intégré, intégrer son client Windows autonome, étendre SCP aux dossiers selon les exigences de sécurité.
 - Ajouter tunnels SSH graphiques, bastions, intégrations FIDO2 et import de profils.
 - Valider les connexions réelles sur Linux/Windows, intégrer VNC à l'installateur Windows, signer les distributions et faire auditer le coffre.
 - Améliorer la collaboration, étudier macOS et les intégrations d'infrastructure.

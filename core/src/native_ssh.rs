@@ -230,10 +230,14 @@ impl Connection{
         reply(&mut ch).await?;
         Ok(ch)
     }
-    pub(crate) async fn exec(&self,command:&str)->Result<crate::remote::CommandResult>{
+    pub(crate) async fn exec_channel(&self,command:&str)->Result<NativeChannel>{
         let mut ch=self.channel().await?;
         ch.exec(true,command.as_bytes().to_vec()).await.map_err(err)?;
         reply(&mut ch).await?;
+        Ok(ch)
+    }
+    pub(crate) async fn exec(&self,command:&str)->Result<crate::remote::CommandResult>{
+        let mut ch=self.exec_channel(command).await?;
         let mut stdout=Vec::new();let mut stderr=Vec::new();let mut code=None;
         timeout(Duration::from_secs(30),async{
             while let Some(msg)=ch.wait().await{

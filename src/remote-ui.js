@@ -1,5 +1,5 @@
 import {invoke,Channel} from '@tauri-apps/api/core';
-import {open as pickFile} from '@tauri-apps/plugin-dialog';
+import {open as pickFile,save as pickSave} from '@tauri-apps/plugin-dialog';
 const el=(name,cls,txt)=>{const e=document.createElement(name);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e};
 const fmt=v=>{if(v==null)return '—';const units=['o','Kio','Mio','Gio','Tio'];let i=0;while(v>=1024&&i<units.length-1){v/=1024;i++;}return (i?v.toFixed(1):Math.round(v))+' '+units[i]};
 const join=(p,n)=>p==='/'?'/'+n:p.replace(/\/$/,'')+'/'+n;
@@ -272,6 +272,58 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       startTransfer('local',items,{nativeDrop:true});
     }catch(e){notify(String(e),true);}
   }
+  const scp=modal('Transfert SCP','SSH · protocole historique, indépendant du sous-système SFTP');
+  scp.classList.add('scp-dialog');
+  scp.insertAdjacentHTML('beforeend',`<div class="scp-fields"><p id="scp-connection"></p>
+    <label>Sens du transfert<select id="scp-direction"><option value="upload">Envoyer vers le serveur</option><option value="download">Télécharger depuis le serveur</option></select></label>
+    <label>Fichier local<div class="cloud-path"><input id="scp-local" readonly placeholder="Choisir un fichier"><button id="scp-pick" class="secondary-btn">Parcourir…</button></div></label>
+    <label>Chemin absolu du fichier distant<input id="scp-remote" placeholder="/var/tmp/fichier.txt" maxlength="8192"></label>
+    <small>Fichiers individuels, sans écrasement. Serveur POSIX avec OpenSSH scp et, pour l'envoi, mktemp et ln -T. Les mêmes règles SSH et de vérification d'hôte s'appliquent.</small>
+    <div class="cloud-actions"><button id="scp-start" class="primary-btn">Transférer</button><button id="scp-cancel" class="secondary-btn" disabled>Annuler</button></div>
+    <progress id="scp-progress" max="100" value="0"></progress><p id="scp-status" role="status"></p>
+    <p id="scp-error" class="form-error" role="alert"></p></div>`);
+  const sq=id=>scp.querySelector('#'+id);
+  let scpRun=null,scpTab=null;
+  function scpBusy(b){
+    for(const id of ['scp-direction','scp-pick','scp-remote','scp-start'])sq(id).disabled=b;
+    sq('scp-cancel').disabled=!b;scp.querySelector('.dialog-head button').disabled=b;
+  }
+  scp.addEventListener('cancel',e=>{if(scpRun)e.preventDefault();});
+  sq('scp-direction').onchange=()=>{sq('scp-local').value='';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;};
+  sq('scp-pick').onclick=async()=>{
+    try{
+      const direction=sq('scp-direction').value;
+      const name=sq('scp-remote').value.split('/').filter(Boolean).at(-1);
+      const path=direction==='upload'?await pickFile({directory:false,multiple:false,title:'Fichier à envoyer en SCP'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
+      if(typeof path==='string'&&scp.open&&!scpRun)sq('scp-local').value=path;
+    }catch(e){sq('scp-error').textContent=String(e);}
+  };
+  sq('scp-start').onclick=async()=>{
+    if(scpRun)return;
+    const direction=sq('scp-direction').value,local=sq('scp-local').value,remote=sq('scp-remote').value;
+    sq('scp-error').textContent='';
+    if(!local||!remote.startsWith('/')||remote.endsWith('/')||/[\x00-\x1f\x7f]/.test(remote)){sq('scp-error').textContent='Choisissez un fichier local et indiquez un chemin distant absolu complet.';return;}
+    let sessionId;try{sessionId=sessionFor(scpTab);}catch(e){sq('scp-error').textContent=String(e);return;}
+    if(!confirm((direction==='upload'?'Envoyer vers ':'Télécharger depuis ')+scpTab.host.username+'@'+scpTab.host.address+' : '+remote+' ?\nAucun fichier existant ne sera écrasé.'))return;
+    const transferId=crypto.randomUUID();scpRun=transferId;scpBusy(true);sq('scp-progress').removeAttribute('value');sq('scp-status').textContent='Ouverture du canal SCP…';
+    const progress=new Channel();const since=performance.now();
+    progress.onmessage=p=>{if(scpRun!==transferId)return;sq('scp-progress').value=p.totalBytes?Math.min(100,100*p.bytes/p.totalBytes):p.done?100:0;sq('scp-status').textContent=fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+fmt(p.bytes/Math.max(.15,(performance.now()-since)/1000))+'/s';};
+    try{
+      const r=await invoke('scp_transfer',{sessionId,transferId,direction,source:direction==='upload'?local:remote,dest:direction==='upload'?remote:local,progress});
+      sq('scp-progress').value=100;sq('scp-status').textContent='Transfert SCP terminé · '+fmt(r.bytes);
+    }catch(e){sq('scp-progress').value=0;sq('scp-status').textContent='Transfert SCP interrompu';sq('scp-error').textContent=String(e);}
+    finally{scpRun=null;scpBusy(false);}
+  };
+  sq('scp-cancel').onclick=async()=>{if(!scpRun)return;sq('scp-cancel').disabled=true;sq('scp-status').textContent='Annulation demandée…';try{await invoke('transfer_cancel',{transferId:scpRun});}catch(e){sq('scp-error').textContent=String(e);}};
+  function openScp(){
+    try{
+      if(!isDesktop)throw Error('SCP nécessite OrigamiShell desktop.');
+      const tab=activeTab();sessionFor(tab);scpTab=tab;
+      sq('scp-connection').textContent=tab.host.username+'@'+tab.host.address+':'+tab.host.port;
+      sq('scp-local').value='';sq('scp-remote').value='';sq('scp-direction').value='upload';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;scpBusy(false);
+      scp.showModal();
+    }catch(e){notify(String(e),true);}
+  }
   const multi=modal('Exécution multiserveur','Canaux indépendants sur les sessions SSH déjà ouvertes');
   const multiBody=el('div','fields');multi.append(multiBody);
   const targetList=el('div','target-list'),cmd=el('textarea','multi-command'),results=el('div','multi-results');
@@ -299,7 +351,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   let monitored=null,monitorBusy=false;
   async function loadMonitor(){if(!monitored||monitorBusy)return;monitorBusy=true;refreshMonitor.disabled=true;info.textContent='Mesure en cours…';try{const r=await invoke('remote_monitor',{sessionId:monitored.id});if(r.code!==0)throw Error(r.stderr||'Collecte impossible');const m=parseMonitor(r.stdout);metrics.replaceChildren();for(const item of m){const box=el('div','metric-card');box.append(el('small','',item.label),el('strong','',item.value));if(item.percent!==undefined){const bar=el('div','metric-track'),fill=el('span','');fill.style.width=Math.max(0,Math.min(100,item.percent))+'%';if(item.percent>=90)fill.className='critical';else if(item.percent>=80)fill.className='warning';bar.append(fill);box.append(bar)}metrics.append(box)}info.textContent='Mesuré à '+new Date().toLocaleTimeString();}catch(e){info.textContent=String(e);}finally{monitorBusy=false;refreshMonitor.disabled=false}}
   async function openMonitor(){try{if(!isDesktop)throw Error('La supervision nécessite OrigamiShell desktop.');const tab=activeTab();monitored={id:sessionFor(tab),label:tab.label};monitor.querySelector('.dialog-head p').textContent=tab.label+' · '+tab.host.address;metrics.replaceChildren();monitor.showModal();await loadMonitor()}catch(e){notify(String(e),true)}}
-  return {openFiles,openMulti,openMonitor,desktopDropTarget,dropDesktopFiles};
+  return {openFiles,openScp,openMulti,openMonitor,desktopDropTarget,dropDesktopFiles};
 }
 export function parseMonitor(text){
   const rows=new Map(text.split('\n').map(l=>{const [key,...v]=l.trim().split(/\s+/);return [key,v.map(Number)]}));const out=[];

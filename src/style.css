@@ -197,3 +197,5 @@ body.resizing{cursor:col-resize;user-select:none}
 .native-drop-target{outline:2px dashed var(--accent,#6c82fc);outline-offset:-4px;}
 .cwd-help .cwd-hook{width:100%;min-height:17rem;resize:vertical;font:12px/1.5 monospace;}
 .auto-sync-dialog{max-width:450px;}
+
+.scp-dialog{max-width:620px;width:min(620px,95vw);}.scp-fields{display:grid;gap:12px;padding:12px 0;}.scp-fields progress{width:100%;}.scp-fields .cloud-path input{min-width:0;flex:1;}
