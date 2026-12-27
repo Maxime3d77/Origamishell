@@ -143,9 +143,42 @@ fn run_impl(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:Strin
     Ok(SyncResult{state:state.into(),message,local_stamp:new_stamp,remote_etag:etag,recovery})
 }
 
+// Pure three-way merge. No plaintext baseline is persisted by this helper.
+// Conflicting edits (including deletion versus modification) remain explicit.
+#[allow(dead_code)]
+fn merge_records(base:&[serde_json::Value],local:&[serde_json::Value],remote:&[serde_json::Value])->Result<Option<Vec<serde_json::Value>>>{
+    use std::collections::{BTreeMap,BTreeSet};
+    fn index(rows:&[serde_json::Value])->Result<BTreeMap<String,&serde_json::Value>>{
+        let mut map=BTreeMap::new();
+        for row in rows{
+            let id=row.get("id").and_then(|v|v.as_str()).filter(|v|!v.is_empty()).ok_or("Identifiant de synchronisation absent")?;
+            if map.insert(id.to_owned(),row).is_some(){return Err("Identifiant de synchronisation dupliqué".into())}
+        }
+        Ok(map)
+    }
+    let b=index(base)?;let l=index(local)?;let r=index(remote)?;
+    let ids=b.keys().chain(l.keys()).chain(r.keys()).collect::<BTreeSet<_>>();
+    let mut result=Vec::new();
+    for id in ids{
+        let (before,left,right)=(b.get(id),l.get(id),r.get(id));
+        let chosen=if left==right{left}else if left==before{right}else if right==before{left}else{return Ok(None)};
+        if let Some(value)=chosen{result.push((**value).clone());}
+    }
+    Ok(Some(result))
+}
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn three_way_record_merge(){
+        use serde_json::json;
+        let a=json!({"id":"a","name":"old"});let b=json!({"id":"b","name":"new"});
+        let changed=json!({"id":"a","name":"changed"});let other=json!({"id":"a","name":"other"});
+        assert_eq!(merge_records(&[a.clone()],&[changed.clone()],&[a.clone(),b.clone()]).unwrap(),Some(vec![changed.clone(),b]));
+        assert_eq!(merge_records(&[a.clone()],&[],&[a.clone()]).unwrap(),Some(vec![]));
+        assert_eq!(merge_records(&[a.clone()],&[],&[changed.clone()]).unwrap(),None);
+        assert_eq!(merge_records(&[a.clone()],&[changed],&[other]).unwrap(),None);
+        assert!(merge_records(&[a.clone(),a],&[],&[]).is_err());
+    }
     #[test]fn conditional_and_conflict_decisions(){
         let base=Baseline{url:String::new(),username:String::new(),stamp:"A".into(),etag:"\"1\"".into()};
         assert_eq!(decide(false,false,"A",None,None),Action::Push);
