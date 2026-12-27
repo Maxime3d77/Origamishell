@@ -102,15 +102,17 @@ pub struct DependencyStatus {
     pub feature: &'static str,
     pub available: bool,
     pub action: &'static str,
+    pub path: Option<String>,
+    pub version: Option<String>,
 }
 pub fn dependencies()->Vec<DependencyStatus>{
     let mut list=Vec::new();
-    let mut add=|name,feature,available,action|list.push(DependencyStatus{name,feature,available,action});
+    let mut add=|name,feature,available,action|list.push(DependencyStatus{name,feature,available,action,path:None,version:None});
     #[cfg(windows)]
     add("OpenSSH Client",if bundled_ssh_dir().is_some(){"Inclus avec OrigamiShell · SSH/SFTP manuel"}else{"SSH/SFTP manuel (client système en développement)"},["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),"windows_install");
     #[cfg(not(windows))]
     add("OpenSSH","SSH/SFTP manuel",["ssh","sftp","ssh-keygen"].iter().all(|n|ssh_tool(n).is_file()),"linux");
-    add("TigerVNC","VNC · fenêtre séparée",crate::vnc::engine().is_some(),if cfg!(windows){"vnc_windows"}else{"linux"});
+    add("TigerVNC","VNC · onglet ou fenêtre",crate::vnc::engine().is_some(),if cfg!(windows){"windows_install"}else{"linux"});
     add("TLS natif · Rustls","HTTPS / Nextcloud / mises à jour · ML-KEM",true,"");
     #[cfg(windows)] {
         add("Moteur SSH natif","SSH/SFTP avec le coffre",true,"");
@@ -123,6 +125,25 @@ pub fn dependencies()->Vec<DependencyStatus>{
         add("secret-tool","Déverrouillage local (service de trousseau requis)",Path::new("/usr/bin/secret-tool").is_file(),"linux");
         add("xdg-open","SSO dans le navigateur",Path::new("/usr/bin/xdg-open").is_file(),"linux");
         add("pkexec","Mise à jour des paquets système",Path::new("/usr/bin/pkexec").is_file(),"linux");
+    }
+    for item in &mut list {
+        let path=match item.name {
+            "OpenSSH"|"OpenSSH Client"=>Some(ssh_tool("ssh")),
+            "TigerVNC"=>crate::vnc::engine(),
+            "FreeRDP"=>["/usr/bin/xfreerdp3","/usr/bin/xfreerdp"].into_iter().map(PathBuf::from).find(|p|p.is_file()),
+            "secret-tool"=>Some(PathBuf::from("/usr/bin/secret-tool")),
+            "xdg-open"=>Some(PathBuf::from("/usr/bin/xdg-open")),
+            "pkexec"=>Some(PathBuf::from("/usr/bin/pkexec")),
+            _=>None,
+        };
+        if let Some(path)=path.filter(|p|p.is_file()){
+            item.path=Some(path.to_string_lossy().into_owned());
+            if let Some(parent)=path.parent(){
+                if let Ok(notice)=fs::read_to_string(parent.join("ORIGAMISHELL-VENDOR.txt")){
+                    item.version=notice.split(';').next().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned);
+                }
+            }
+        }
     }
     list
 }
