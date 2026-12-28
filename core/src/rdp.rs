@@ -206,20 +206,18 @@ impl RdpSessions {
     pub fn send_shortcut(&self,id:&str,shortcut:&str)->Result<()> {
         let child=self.children.lock().map_err(crate::err)?.get(id).cloned().ok_or("Session RDP inactive.")?;
         let pid=child.lock().map_err(crate::err)?.id();
-        let keys=match shortcut {"ctrl-alt-end"=>"ctrl+alt+End","ctrl-shift-esc"=>"ctrl+shift+Escape","ctrl-alt-tab"=>"ctrl+alt+Tab","ctrl-alt-break"=>"ctrl+alt+Break","ctrl-esc"=>"ctrl+Escape",_=>return Err("Raccourci RDP non autorisé.".into())};
-        let output=Command::new("xdotool").args(["search","--onlyvisible","--pid",&pid.to_string()]).output().map_err(|_|"xdotool est requis pour envoyer des raccourcis RDP sous Linux. Installez-le avec les dépendances OrigamiShell.")?;
-        if !output.status.success(){return Err("Fenêtre FreeRDP introuvable. Vérifiez que le bureau distant est ouvert.".into())}
-        let window=String::from_utf8_lossy(&output.stdout).lines().last().unwrap_or("").trim().to_string();
-        if window.is_empty()||!window.bytes().all(|b|b.is_ascii_digit()){return Err("Fenêtre FreeRDP introuvable.".into())}
-        let focus=Command::new("xdotool").args(["windowfocus","--sync",&window]).status().map_err(crate::err)?;
-        if !focus.success(){return Err("Impossible de donner le focus à la fenêtre RDP.".into())}
-        // Ctrl+Alt+End is translated by FreeRDP to the remote secure attention sequence.
-        // Never inject Ctrl+Alt+Delete into the local X server.
-        // Explicit --window uses XSendEvent, which FreeRDP may discard.
-        // Use XTEST only after verifying that the intended RDP window has focus.
-        let focused=Command::new("xdotool").arg("getwindowfocus").arg("-f").output().map_err(crate::err)?;
-        if !focused.status.success() || String::from_utf8_lossy(&focused.stdout).trim()!=window {return Err("Le bureau RDP n’a pas le focus. Aucun raccourci envoyé.".into());}
-        let sent=Command::new("xdotool").args(["key","--clearmodifiers","--delay","80",keys]).status().map_err(crate::err)?;
+        let keys=match shortcut {"ctrl-alt-end"=>"ctrl+alt+Delete","ctrl-shift-esc"=>"ctrl+shift+Escape","ctrl-alt-tab"=>"ctrl+alt+Tab","ctrl-alt-break"=>"ctrl+alt+Break","ctrl-esc"=>"ctrl+Escape",_=>return Err("Raccourci RDP non autorisé.".into())};
+        let embedded_target={let embeds=self.embedded.lock().map_err(crate::err)?;embeds.get(id).map(|view|view.keyboard_window(pid)).transpose()?};
+        let window=if let Some(target)=embedded_target{target.to_string()}else{
+            let output=Command::new("xdotool").args(["search","--onlyvisible","--pid",&pid.to_string()]).output().map_err(crate::err)?;
+            if !output.status.success(){return Err("Fenêtre FreeRDP introuvable.".into());}
+            String::from_utf8_lossy(&output.stdout).lines().last().unwrap_or("").trim().to_string()
+        };
+        if window.is_empty()||!window.bytes().all(|b|b.is_ascii_digit()){return Err("Fenêtre FreeRDP introuvable.".into());}
+        // XSendEvent targets the remote client's event queue, not the local desktop.
+        // FreeRDP 2.11 forwards KeyPress/KeyRelease scancodes; End is not translated to Delete.
+        // Never use XTEST or clear global modifiers for this secure attention sequence.
+        let sent=Command::new("xdotool").args(["key","--window",&window,"--delay","80",keys]).status().map_err(crate::err)?;
         if !sent.success(){return Err("Échec de l’envoi du raccourci RDP.".into())}Ok(())
     }
     pub fn close(&self, id: &str) -> Result<()> {
