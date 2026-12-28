@@ -70,7 +70,7 @@ export function validateHost(host) {
     if(r.share_drives&&(!/^[A-Z](,[A-Z])*$/.test(r.share_drives)||new Set(r.share_drives.split(',')).size!==r.share_drives.split(',').length))return 'Lecteurs partagés invalides (lettres uniques, ex. D,E).';
     if(!['separate','embedded'].includes(r.view_mode)||!['custom','screen','window'].includes(r.resolution_mode)||![0,16,24,32].includes(r.color_depth)||!['auto','lan','wan','broadband','broadband-low','broadband-high','modem'].includes(r.network)||!['auto','fr','us','gb','de','be','ch','es','it'].includes(r.keyboard)||r.notes.length>4096)return 'Options avancées RDP invalides.';
     if(r.monitors&&(r.monitors.length>128||!r.monitors.split(',').every(i=>/^\d+$/.test(i)&&Number(i)<=63)))return 'Identifiants des écrans invalides (ex. 0,1).';
-    if(r.domain.length>255||/[\s/\\]/.test(r.domain)||!['strict','tofu','ignore'].includes(r.certificate)||!['nla','tls','auto'].includes(r.security))return 'Options RDP invalides.';
+    if(r.domain.length>255||/[\s/\\]/.test(r.domain)||!['strict','tofu','ignore'].includes(r.certificate)||!['nla','tls','auto','rdp'].includes(r.security))return 'Options RDP invalides.';
   }else if (!/^[a-zA-Z0-9_.-]+$/.test(host.username) || host.username.startsWith('-')) return 'Utilisateur invalide.';
   if (!Number.isInteger(host.port) || host.port < 1 || host.port > 65535) return 'Le port doit être compris entre 1 et 65535.';
   return '';
