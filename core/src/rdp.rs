@@ -60,7 +60,7 @@ fn arguments_with_clipboard(host: &Host, major: u8, explicit_clipboard: bool) ->
         format!("/t:OrigamiShell — {}", host.name.chars().filter(|c| !c.is_control()).collect::<String>())];
     args.push(format!("/wm-class:{}", crate::rdp_branding::DEFAULT_CLASS));
     if opts.security == "auto" { /* Let FreeRDP negotiate NLA, TLS, or legacy RDP in its secure preference order. */ }
-    else if opts.security == "rdp" { args.push(if major >= 3 { "/sec:rdp:off" } else { "-sec-rdp" }.into()); }
+    else if opts.security == "rdp" { args.push(if major >= 3 { "/sec:rdp" } else { "/sec:rdp" }.into()); }
     else { args.push(format!("/sec:{}", opts.security)); }
     args.push(format!("/network:{}", opts.network));
     if opts.color_depth != 0 { args.push(format!("/bpp:{}", opts.color_depth)); }
@@ -209,11 +209,12 @@ impl RdpSessions {
         let keys=match shortcut {"ctrl-alt-end"=>"ctrl+alt+End","ctrl-shift-esc"=>"ctrl+shift+Escape","ctrl-alt-tab"=>"ctrl+alt+Tab","ctrl-alt-break"=>"ctrl+alt+Break","ctrl-esc"=>"ctrl+Escape",_=>return Err("Raccourci RDP non autorisé.".into())};
         let output=Command::new("xdotool").args(["search","--onlyvisible","--pid",&pid.to_string()]).output().map_err(|_|"xdotool est requis pour envoyer des raccourcis RDP sous Linux. Installez-le avec les dépendances OrigamiShell.")?;
         if !output.status.success(){return Err("Fenêtre FreeRDP introuvable. Vérifiez que le bureau distant est ouvert.".into())}
-        let window=String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").trim().to_string();
+        let window=String::from_utf8_lossy(&output.stdout).lines().last().unwrap_or("").trim().to_string();
         if window.is_empty()||!window.bytes().all(|b|b.is_ascii_digit()){return Err("Fenêtre FreeRDP introuvable.".into())}
         let focus=Command::new("xdotool").args(["windowfocus","--sync",&window]).status().map_err(crate::err)?;
         if !focus.success(){return Err("Impossible de donner le focus à la fenêtre RDP.".into())}
-        let sent=Command::new("xdotool").args(["key","--clearmodifiers","--delay","35",keys]).status().map_err(crate::err)?;
+        let keys=if shortcut=="ctrl-alt-end"{"ctrl+alt+Delete"}else{keys};
+        let sent=Command::new("xdotool").args(["key","--window",&window,"--clearmodifiers","--delay","35",keys]).status().map_err(crate::err)?;
         if !sent.success(){return Err("Échec de l’envoi du raccourci RDP.".into())}Ok(())
     }
     pub fn close(&self, id: &str) -> Result<()> {
@@ -321,11 +322,11 @@ mod tests {
         assert!(diagnose("ERRCONNECT_LOGON_FAILURE secret-never-forwarded").unwrap().1.contains("Authentification"));
         assert!(diagnose("secret-never-forwarded").is_none());
         h.rdp.security="auto".into();
-        assert!(!arguments_for(&h,2).unwrap().iter().any(|a| a.contains("sec-rdp") || a.starts_with("/sec:")));
+        assert!(!arguments_for(&h,2).unwrap().iter().any(|a| a.starts_with("/sec:")));
         assert!(!arguments_for(&h,3).unwrap().iter().any(|a| a.starts_with("/sec:")));
         h.rdp.security="rdp".into();
-        assert!(arguments_for(&h,2).unwrap().contains(&"-sec-rdp".into()));
-        assert!(arguments_for(&h,3).unwrap().contains(&"/sec:rdp:off".into()));
+        assert!(arguments_for(&h,2).unwrap().contains(&"/sec:rdp".into()));
+        assert!(arguments_for(&h,3).unwrap().contains(&"/sec:rdp".into()));
         h.rdp.monitors = "0,/cert:ignore".into(); assert!(arguments_for(&h,3).is_err());
     }
     #[test]
