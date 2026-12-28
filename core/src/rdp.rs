@@ -215,7 +215,11 @@ impl RdpSessions {
         if !focus.success(){return Err("Impossible de donner le focus à la fenêtre RDP.".into())}
         // Ctrl+Alt+End is translated by FreeRDP to the remote secure attention sequence.
         // Never inject Ctrl+Alt+Delete into the local X server.
-        let sent=Command::new("xdotool").args(["key","--window",&window,"--clearmodifiers","--delay","35",keys]).status().map_err(crate::err)?;
+        // Explicit --window uses XSendEvent, which FreeRDP may discard.
+        // Use XTEST only after verifying that the intended RDP window has focus.
+        let focused=Command::new("xdotool").arg("getwindowfocus").arg("-f").output().map_err(crate::err)?;
+        if !focused.status.success() || String::from_utf8_lossy(&focused.stdout).trim()!=window {return Err("Le bureau RDP n’a pas le focus. Aucun raccourci envoyé.".into());}
+        let sent=Command::new("xdotool").args(["key","--clearmodifiers","--delay","80",keys]).status().map_err(crate::err)?;
         if !sent.success(){return Err("Échec de l’envoi du raccourci RDP.".into())}Ok(())
     }
     pub fn close(&self, id: &str) -> Result<()> {
