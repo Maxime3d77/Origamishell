@@ -55,6 +55,7 @@ impl Embedded {
                 for child in self.conn.query_tree(self.window).map_err(err)?.reply().map_err(err)?.children{
                     let owned=self.conn.get_property(false,child,atom,AtomEnum::CARDINAL,0,1).ok().and_then(|r|r.reply().ok()).and_then(|r|r.value32().and_then(|mut v|v.next()))==Some(pid);
                     if !owned{continue;}
+                    if changed && self.last.is_none_or(|old| !old.visible) { let _=self.conn.set_input_focus(x11rb::protocol::xproto::InputFocus::PARENT,child,x11rb::CURRENT_TIME).and_then(|r|{let _=r.check();Ok(())}); }
                     if let Ok(cookie)=self.conn.get_geometry(child){if let Ok(g)=cookie.reply(){
                         if g.width!=rect.width||g.height!=rect.height||g.x!=0||g.y!=0{let _=self.conn.configure_window(child,&ConfigureWindowAux::new().x(0).y(0).width(u32::from(rect.width)).height(u32::from(rect.height))).and_then(|r|{let _=r.check();Ok(())});}
                     }}
