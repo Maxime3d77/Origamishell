@@ -213,7 +213,8 @@ impl RdpSessions {
         if window.is_empty()||!window.bytes().all(|b|b.is_ascii_digit()){return Err("Fenêtre FreeRDP introuvable.".into())}
         let focus=Command::new("xdotool").args(["windowfocus","--sync",&window]).status().map_err(crate::err)?;
         if !focus.success(){return Err("Impossible de donner le focus à la fenêtre RDP.".into())}
-        let keys=if shortcut=="ctrl-alt-end"{"ctrl+alt+Delete"}else{keys};
+        // Ctrl+Alt+End is translated by FreeRDP to the remote secure attention sequence.
+        // Never inject Ctrl+Alt+Delete into the local X server.
         let sent=Command::new("xdotool").args(["key","--window",&window,"--clearmodifiers","--delay","35",keys]).status().map_err(crate::err)?;
         if !sent.success(){return Err("Échec de l’envoi du raccourci RDP.".into())}Ok(())
     }
