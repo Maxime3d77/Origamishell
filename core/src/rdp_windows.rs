@@ -123,7 +123,7 @@ impl RdpSessions{
         *viewport.lock().map_err(err)?=rect;Ok(())
     }
     pub fn send_shortcut(&self,id:&str,shortcut:&str)->Result<()> {
-        use windows_sys::Win32::{Foundation::{BOOL,HWND,LPARAM},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::*}};
+        use windows_sys::{core::BOOL,Win32::{Foundation::{HWND,LPARAM},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::*}}};
         struct Search{pid:u32,window:HWND}
         unsafe extern "system" fn find(hwnd:HWND,param:LPARAM)->BOOL{
             let s=unsafe{&mut *(param as *mut Search)};let mut pid=0;
