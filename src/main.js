@@ -576,7 +576,7 @@ if(tab.host?.credential_id&&!manual){
   const status=await invoke('vault_status');
   if(!status.unlocked&&(automatic||!await vaultUI.ensureUnlocked()))throw new Error('Coffre verrouillé. Cliquez sur Reconnecter pour le déverrouiller.');
   if(!tabs.has(tab.id)||tab.runId!==run||tab.closing)return;
-  tab.term.writeln(isWindows?'[OrigamiShell] Authentification via le coffre. Vérifiez l’empreinte du serveur lors de la première connexion.':'[OrigamiShell] Authentification via le coffre. Si le serveur est inconnu, utilisez le bouton Connexion manuelle pour vérifier son empreinte.');
+  tab.term.writeln('[OrigamiShell] Authentification via le coffre. Vérifiez l’empreinte du serveur lors de la première connexion.');
 }
 if(tab.mode==='ssh'&&tab.host?.tmux)tab.term.writeln('[OrigamiShell] Session tmux persistante · Ctrl+B puis D pour détacher.');
 let manualMode=manual;
@@ -597,7 +597,7 @@ if(isWindows&&tab.mode!=='local'&&(manual||!tab.host?.credential_id)){
 }
 const request={id:run,mode:tab.mode,host:tab.host,rows:tab.term.rows,cols:tab.term.cols,manual_auth:manualMode,allow_interactive:!automatic};
 try{await invoke('session_open',{request,output,manualCredential});}catch(e){
-  const match=isWindows&&!automatic&&String(e).match(/^SSH_HOST_UNKNOWN:(SHA256:[A-Za-z0-9+/=]+)$/);
+  const match=!automatic&&String(e).match(/^SSH_HOST_UNKNOWN:(SHA256:[A-Za-z0-9+/=]+)$/);
   if(!match)throw e;
   if(!tabs.has(tab.id)||tab.runId!==run||tab.closing)return;
   const accepted=confirm('Première connexion SSH à '+tab.host.address+':'+tab.host.port+'\n\nEmpreinte du serveur : '+match[1]+'\n\nComparez cette empreinte avec celle communiquée par votre administrateur. N’acceptez que si elles correspondent.\n\nEnregistrer cette empreinte ?');
