@@ -203,6 +203,19 @@ impl RdpSessions {
         if let Some(view)=self.embedded.lock().map_err(crate::err)?.get_mut(id){view.update(rect,pid)?;}
         Ok(())
     }
+    pub fn send_shortcut(&self,id:&str,shortcut:&str)->Result<()> {
+        let child=self.children.lock().map_err(crate::err)?.get(id).cloned().ok_or("Session RDP inactive.")?;
+        let pid=child.lock().map_err(crate::err)?.id();
+        let keys=match shortcut {"ctrl-alt-end"=>"ctrl+alt+End","ctrl-shift-esc"=>"ctrl+shift+Escape","ctrl-alt-tab"=>"ctrl+alt+Tab","ctrl-alt-break"=>"ctrl+alt+Break","ctrl-esc"=>"ctrl+Escape",_=>return Err("Raccourci RDP non autorisé.".into())};
+        let output=Command::new("xdotool").args(["search","--onlyvisible","--pid",&pid.to_string()]).output().map_err(|_|"xdotool est requis pour envoyer des raccourcis RDP sous Linux. Installez-le avec les dépendances OrigamiShell.")?;
+        if !output.status.success(){return Err("Fenêtre FreeRDP introuvable. Vérifiez que le bureau distant est ouvert.".into())}
+        let window=String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").trim().to_string();
+        if window.is_empty()||!window.bytes().all(|b|b.is_ascii_digit()){return Err("Fenêtre FreeRDP introuvable.".into())}
+        let focus=Command::new("xdotool").args(["windowactivate","--sync",&window]).status().map_err(crate::err)?;
+        if !focus.success(){return Err("Impossible de donner le focus à la fenêtre RDP.".into())}
+        let sent=Command::new("xdotool").args(["key","--clearmodifiers","--delay","35",keys]).status().map_err(crate::err)?;
+        if !sent.success(){return Err("Échec de l’envoi du raccourci RDP.".into())}Ok(())
+    }
     pub fn close(&self, id: &str) -> Result<()> {
         let child = self.children.lock().map_err(crate::err)?.remove(id);
         if let Some(child) = child {

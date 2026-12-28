@@ -462,6 +462,7 @@ async function switchRdpView(tab){
   if(h){h.rdp={...h.rdp,view_mode:mode};save();}
   await restart(tab);
 }
+async function sendRdpShortcut(tab,shortcut){if(tab.state!=='running'||!tab.runId){notify('Connectez-vous au bureau distant avant d’utiliser ce raccourci.',true);return;}try{await invoke('rdp_send_shortcut',{id:tab.runId,shortcut});}catch(e){notify('Raccourci RDP : '+String(e),true);}}
 function createRdpTab(host){
   const id=crypto.randomUUID(),label=host.name+' · RDP',panel=el('section','terminal-panel rdp-panel');
   const head=el('div','terminal-heading'),left=el('div','terminal-label'),actions=el('div','terminal-actions');
@@ -476,7 +477,7 @@ function createRdpTab(host){
   const controls=el('div','rdp-controls');
   const tab={id,mode:'rdp',host:structuredClone(host),label,panel,state:'connecting',runId:null,status,term:null,chips,rdpHeading:left,engineLabel,rdpBody:body,detail,embeddedRunning:false,viewportBusy:false};
   controls.append(button('refresh','Reconnecter',()=>restart(tab),'primary-btn with-text'),button('lock','Mot de passe manuel',()=>restart(tab,true),'secondary-btn with-text'),button('edit','Modifier le profil',()=>openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host),'secondary-btn with-text'),button('x','Fermer',()=>closeTab(id),'secondary-btn with-text'));
-  const viewButton=button('split','Basculer fenêtre / onglet',()=>switchRdpView(tab));tab.viewButton=viewButton;actions.append(viewButton,button('edit','Configurer le copier-coller',()=>{openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host);$('#rdp-clipboard-section').open=true;$('#rdp-clipboard').focus();$('#rdp-clipboard-section').scrollIntoView({block:'center'});}),button('refresh','Reconnecter',()=>restart(tab)),button('x','Fermer la session',()=>closeTab(id)));
+  const viewButton=button('split','Basculer fenêtre / onglet',()=>switchRdpView(tab));tab.viewButton=viewButton;actions.append(button('shield','Ctrl + Alt + Suppr (distant)',()=>sendRdpShortcut(tab,'ctrl-alt-end')),button('activity','Gestionnaire des tâches',()=>sendRdpShortcut(tab,'ctrl-shift-esc')),button('layers','Fenêtre distante suivante',()=>sendRdpShortcut(tab,'ctrl-alt-tab')),button('monitor','Basculer plein écran',()=>sendRdpShortcut(tab,'ctrl-alt-break')),viewButton,button('edit','Configurer le copier-coller',()=>{openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host);$('#rdp-clipboard-section').open=true;$('#rdp-clipboard').focus();$('#rdp-clipboard-section').scrollIntoView({block:'center'});}),button('refresh','Reconnecter',()=>restart(tab)),button('x','Fermer la session',()=>closeTab(id)));
   card.append(visual,title,status,chips,detail,engineLabel,controls);body.append(card);panel.append(head,body);panelContainer.append(panel);tabs.set(id,tab);return tab;
 }
 async function startRdp(tab,manual=false){

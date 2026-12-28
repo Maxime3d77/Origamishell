@@ -122,6 +122,24 @@ impl RdpSessions{
         let viewport=running.viewport.as_ref().ok_or("La session RDP utilise une fenêtre séparée.")?;
         *viewport.lock().map_err(err)?=rect;Ok(())
     }
+    pub fn send_shortcut(&self,id:&str,shortcut:&str)->Result<()> {
+        use windows_sys::Win32::{Foundation::{BOOL,HWND,LPARAM},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::*}};
+        struct Search{pid:u32,window:HWND}
+        unsafe extern "system" fn find(hwnd:HWND,param:LPARAM)->BOOL{
+            let s=unsafe{&mut *(param as *mut Search)};let mut pid=0;
+            if unsafe{IsWindowVisible(hwnd)!=0&&GetWindowThreadProcessId(hwnd,&mut pid)!=0&&pid==s.pid}{
+                let mut class=[0u16;128];let n=unsafe{GetClassNameW(hwnd,class.as_mut_ptr(),class.len() as i32)};
+                if n>0&&String::from_utf16_lossy(&class[..n as usize]).eq_ignore_ascii_case("TscShellContainerClass"){s.window=hwnd;return 0;}
+            }1
+        }
+        let running=self.children.lock().map_err(err)?.get(id).cloned().ok_or("Session RDP inactive.")?;
+        let pid=running.child.lock().map_err(err)?.id();let mut search=Search{pid,window:std::ptr::null_mut()};
+        unsafe{EnumWindows(Some(find),(&mut search as *mut Search) as LPARAM);}
+        if search.window.is_null(){return Err("Fenêtre Bureau à distance introuvable.".into())}
+        let keys:&[u16]=match shortcut {"ctrl-alt-end"=>&[VK_CONTROL,VK_MENU,VK_END],"ctrl-shift-esc"=>&[VK_CONTROL,VK_SHIFT,VK_ESCAPE],"ctrl-alt-tab"=>&[VK_CONTROL,VK_MENU,VK_TAB],"ctrl-alt-break"=>&[VK_CONTROL,VK_MENU,VK_CANCEL],"ctrl-esc"=>&[VK_CONTROL,VK_ESCAPE],_=>return Err("Raccourci RDP non autorisé.".into())};
+        unsafe{SetForegroundWindow(search.window);SetFocus(search.window);std::thread::sleep(Duration::from_millis(80));for key in keys{keybd_event(*key as u8,0,KEYBD_EVENT_FLAGS(0),0);}for key in keys.iter().rev(){keybd_event(*key as u8,0,KEYEVENTF_KEYUP,0);}}
+        Ok(())
+    }
     pub fn close(&self,id:&str)->Result<()>{if let Some(c)=self.children.lock().map_err(err)?.remove(id){let mut c=c.child.lock().map_err(err)?;let _=c.kill();}Ok(())}
     pub fn close_all(&self){if let Ok(mut m)=self.children.lock(){for (_,c) in m.drain(){if let Ok(mut c)=c.child.lock(){let _=c.kill();}}}}
     pub fn is_empty(&self)->Result<bool>{Ok(self.children.lock().map_err(err)?.is_empty())}
