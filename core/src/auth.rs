@@ -39,6 +39,36 @@ fn line(reader: &mut impl BufRead, limit: u64) -> std::io::Result<String> {
     value.pop();
     Ok(value)
 }
+// Discover a first-use key without sending credentials. OpenSSH still verifies
+// the approved key during the real handshake.
+pub(crate) fn verify_first_use(host:&Host,approved:&str,interactive:bool)->Result<()> {
+    let home=crate::platform::home().ok_or("Dossier personnel indisponible")?;
+    let dir=home.join(".ssh");let known=dir.join("known_hosts");
+    let name=if host.port==22{host.address.clone()}else{format!("[{}]:{}",host.address,host.port)};
+    if known.exists(){
+        let found=Command::new("/usr/bin/ssh-keygen").args(["-F",&name,"-f"]).arg(&known).output().map_err(err)?;
+        if found.status.success(){return Ok(())}
+        if found.status.code()!=Some(1)||!found.stderr.is_empty(){return Err("Lecture known_hosts impossible".into())}
+    }
+    // Existing system-wide trust is still handled by strict OpenSSH.
+    if !interactive{return Ok(())}
+    let scan=Command::new("/usr/bin/ssh-keyscan").args(["-T","5","-p",&host.port.to_string(),"-t","ed25519,ecdsa,rsa",&host.address]).output().map_err(err)?;
+    let output=String::from_utf8(scan.stdout).map_err(err)?;
+    let mut keys=Vec::new();
+    for line in output.lines(){
+        let fields=line.split_whitespace().collect::<Vec<_>>();
+        if fields.len()!=3||fields[0]!=name{continue}
+        let key=ssh_key::PublicKey::from_openssh(&format!("{} {}",fields[1],fields[2])).map_err(err)?;
+        keys.push((key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),line.to_owned()));
+    }
+    if keys.is_empty(){return Err("Aucune empreinte SSH récupérée".into())}
+    let (fingerprint,line)=if approved.is_empty(){&keys[0]}else{keys.iter().find(|(fp,_)|fp==approved).ok_or("Empreinte SSH modifiée depuis la confirmation")?};
+    if approved.is_empty(){return Err(format!("SSH_HOST_UNKNOWN:{fingerprint}"))}
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let mut file=std::fs::OpenOptions::new().create(true).append(true).open(&known).map_err(err)?;
+    writeln!(file,"\n{line}").map_err(err)?;
+    Ok(())
+}
 impl PreparedAuth {
     pub(crate) fn prepare(host: &Host, credential: Credential) -> Result<Self> {
         match credential {
