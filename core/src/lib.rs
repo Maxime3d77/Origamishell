@@ -272,6 +272,7 @@ impl Sessions {
             let host = req.host.as_ref().ok_or("Connexion manquante")?;
             host.validate()?;
             if !req.manual_auth && !host.credential_id.is_empty() {
+                #[cfg(unix)] auth::verify_first_use(host,&req.trusted_fingerprint,req.allow_interactive)?;
                 Some(auth::PreparedAuth::prepare(host, credential.ok_or("Compte du coffre indisponible")?)?)
             } else { None }
         };
