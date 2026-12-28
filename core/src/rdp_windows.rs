@@ -137,7 +137,7 @@ impl RdpSessions{
         unsafe{EnumWindows(Some(find),(&mut search as *mut Search) as LPARAM);}
         if search.window.is_null(){return Err("Fenêtre Bureau à distance introuvable.".into())}
         let keys:&[u16]=match shortcut {"ctrl-alt-end"=>&[VK_CONTROL,VK_MENU,VK_END],"ctrl-shift-esc"=>&[VK_CONTROL,VK_SHIFT,VK_ESCAPE],"ctrl-alt-tab"=>&[VK_CONTROL,VK_MENU,VK_TAB],"ctrl-alt-break"=>&[VK_CONTROL,VK_MENU,VK_CANCEL],"ctrl-esc"=>&[VK_CONTROL,VK_ESCAPE],_=>return Err("Raccourci RDP non autorisé.".into())};
-        unsafe{SetForegroundWindow(search.window);SetFocus(search.window);std::thread::sleep(Duration::from_millis(80));for key in keys{keybd_event(*key as u8,0,KEYBD_EVENT_FLAGS(0),0);}for key in keys.iter().rev(){keybd_event(*key as u8,0,KEYEVENTF_KEYUP,0);}}
+        unsafe{SetForegroundWindow(search.window);SetFocus(search.window);std::thread::sleep(Duration::from_millis(80));for key in keys{keybd_event(*key as u8,0,0,0);}for key in keys.iter().rev(){keybd_event(*key as u8,0,KEYEVENTF_KEYUP,0);}}
         Ok(())
     }
     pub fn close(&self,id:&str)->Result<()>{if let Some(c)=self.children.lock().map_err(err)?.remove(id){let mut c=c.child.lock().map_err(err)?;let _=c.kill();}Ok(())}

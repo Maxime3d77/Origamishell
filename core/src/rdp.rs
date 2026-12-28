@@ -211,7 +211,7 @@ impl RdpSessions {
         if !output.status.success(){return Err("Fenêtre FreeRDP introuvable. Vérifiez que le bureau distant est ouvert.".into())}
         let window=String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").trim().to_string();
         if window.is_empty()||!window.bytes().all(|b|b.is_ascii_digit()){return Err("Fenêtre FreeRDP introuvable.".into())}
-        let focus=Command::new("xdotool").args(["windowactivate","--sync",&window]).status().map_err(crate::err)?;
+        let focus=Command::new("xdotool").args(["windowfocus","--sync",&window]).status().map_err(crate::err)?;
         if !focus.success(){return Err("Impossible de donner le focus à la fenêtre RDP.".into())}
         let sent=Command::new("xdotool").args(["key","--clearmodifiers","--delay","35",keys]).status().map_err(crate::err)?;
         if !sent.success(){return Err("Échec de l’envoi du raccourci RDP.".into())}Ok(())
