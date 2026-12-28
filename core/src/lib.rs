@@ -439,3 +439,40 @@ pub mod platform;
 
 #[cfg(any(windows,test))]
 mod native_ssh;
+
+pub fn replace_openssh_host_key(host:&Host, fingerprint:&str)->Result<()> {
+    use std::{io::Write,process::Command};
+    host.validate()?;
+    if host.protocol!="ssh" || !fingerprint.starts_with("SHA256:") || fingerprint.len()!=50 || !fingerprint[7..].bytes().all(|b|b.is_ascii_alphanumeric()||b==b'+'||b==b'/') {return Err("Empreinte SSH invalide".into());}
+    let address=&host.address;
+    if address.starts_with('-') || !address.bytes().all(|b|b.is_ascii_alphanumeric()||b".:-_%".contains(&b)){return Err("Adresse SSH invalide".into());}
+    let home=platform::home().ok_or("Dossier personnel introuvable")?;
+    let dir=home.join(".ssh");let known=dir.join("known_hosts");
+    if !known.is_file() || std::fs::symlink_metadata(&known).map_err(err)?.file_type().is_symlink(){return Err("Fichier known_hosts standard introuvable ou lien symbolique".into());}
+    let original=std::fs::read(&known).map_err(err)?;
+    let scan=Command::new(platform::ssh_tool("ssh-keyscan")).args(["-T","5","-p",&host.port.to_string(),address]).output().map_err(err)?;
+    let target=if host.port==22{address.clone()}else{format!("[{}]:{}",address,host.port)};
+    let mut verified=None;
+    for line in String::from_utf8_lossy(&scan.stdout).lines(){
+        let fields:Vec<_>=line.split_whitespace().collect();
+        if fields.len()!=3 || fields[0].starts_with('#'){continue;}
+        let mut key=tempfile::NamedTempFile::new().map_err(err)?;
+        writeln!(key,"{} {}",fields[1],fields[2]).map_err(err)?;
+        let result=Command::new(platform::ssh_tool("ssh-keygen")).arg("-lf").arg(key.path()).output().map_err(err)?;
+        if result.status.success() && String::from_utf8_lossy(&result.stdout).split_whitespace().nth(1)==Some(fingerprint){verified=Some(format!("{} {} {}\n",target,fields[1],fields[2]));break;}
+    }
+    let verified=verified.ok_or("La clé présentée ne correspond plus à l’empreinte approuvée. Aucune modification.")?;
+    let mut stage=tempfile::NamedTempFile::new_in(&dir).map_err(err)?;
+    stage.write_all(&original).map_err(err)?;stage.flush().map_err(err)?;
+    let status=Command::new(platform::ssh_tool("ssh-keygen")).arg("-R").arg(&target).arg("-f").arg(stage.path()).output().map_err(err)?;
+    if !status.status.success(){return Err("Impossible de retirer l’ancienne clé SSH".into());}
+    let mut old=stage.path().as_os_str().to_os_string();old.push(".old");let _=std::fs::remove_file(old);
+    let mut replacement=std::fs::read(stage.path()).map_err(err)?;
+    if !replacement.is_empty()&&!replacement.ends_with(b"\n"){replacement.push(b'\n');}
+    replacement.extend_from_slice(verified.as_bytes());
+    let mut final_file=tempfile::NamedTempFile::new_in(&dir).map_err(err)?;
+    final_file.write_all(&replacement).map_err(err)?;final_file.as_file().sync_all().map_err(err)?;
+    if std::fs::read(&known).map_err(err)?!=original{return Err("known_hosts a changé pendant la vérification. Réessayez.".into());}
+    final_file.persist(&known).map_err(err)?;
+    Ok(())
+}
