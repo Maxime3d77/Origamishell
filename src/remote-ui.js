@@ -274,18 +274,19 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
   }
   const scp=modal('Transfert SCP','SSH · protocole historique, indépendant du sous-système SFTP');
   scp.classList.add('scp-dialog');
+  const scpStyle=document.createElement('style');scpStyle.textContent=".scp-dialog.scp-dialog{width:min(1280px,96vw);max-width:1280px;max-height:94vh}.scp-fields{padding:18px 22px;gap:14px;overflow:auto;min-height:0}.scp-fields label{display:grid;gap:6px;color:var(--muted)}.scp-fields input:not([type=checkbox]),.scp-fields select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;min-width:0}.scp-fields .scp-dual-pane section{min-width:0;border:1px solid var(--border);border-radius:9px;padding:12px;display:grid;gap:10px;background:var(--surface2)}.scp-fields .scp-dual-pane strong{font-size:14px}.scp-fields #scp-local-entries,.scp-fields #scp-entries{height:clamp(150px,30vh,360px)!important;max-height:none!important;background:var(--bg);border:1px solid var(--border);border-radius:6px}.scp-fields .scp-entry{align-items:center;gap:8px;padding:3px 8px;border-bottom:1px solid var(--border)}.scp-fields .scp-entry:hover{background:var(--surface3)}.scp-fields .scp-entry button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px;background:transparent;border:0}.scp-fields input[type=checkbox]{width:15px;height:15px;flex:none;accent-color:var(--accent)}.scp-fields .cloud-actions button:not(.primary-btn){border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--surface2)}.scp-fields #scp-queue{background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:8px;min-height:42px;overflow-wrap:anywhere}.scp-fields small{color:var(--muted);line-height:1.5}.scp-fields p{margin:0}.scp-fields .scp-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}.scp-fields .scp-pane-actions{display:flex;gap:8px;flex-wrap:wrap}.scp-fields .scp-pane-actions button{font-size:12px}.scp-fields .scp-queue-title{margin:4px 0 0}";scp.append(scpStyle);
   scp.insertAdjacentHTML('beforeend',`<div class="scp-fields"><p id="scp-connection"></p>
-    <label>Sens du transfert<select id="scp-direction"><option value="upload">Envoyer vers le serveur</option><option value="download">Télécharger depuis le serveur</option></select></label>
-    <label>Type de source<select id="scp-kind"><option value="file">Fichier</option><option value="directory">Dossier</option></select></label><label>Source / destination locale<div class="cloud-path"><input id="scp-local" readonly placeholder="Choisir un fichier"><button id="scp-pick" class="secondary-btn">Parcourir…</button></div></label>
-    <label>Chemin distant<div class="cloud-path"><input id="scp-remote" placeholder="/var/tmp/fichier.txt" maxlength="8192"><button id="scp-browse" class="secondary-btn">Parcourir…</button></div></label><div class="scp-dual-pane" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><section id="scp-local-browser"><strong>Ordinateur local</strong><div class="cloud-path"><button id="scp-local-up" class="secondary-btn">↑</button><input id="scp-local-dir" value="~" aria-label="Dossier local"><button id="scp-local-go" class="secondary-btn">Ouvrir</button></div><div id="scp-local-entries" style="height:240px;overflow:auto"></div><button id="scp-local-use" class="secondary-btn">Choisir ce dossier</button></section><section id="scp-browser"><strong>Serveur distant</strong><div class="cloud-path"><button id="scp-up" class="secondary-btn">↑ Parent</button><input id="scp-dir" value="/" aria-label="Dossier distant"><button id="scp-go" class="secondary-btn">Ouvrir</button></div><div id="scp-entries" style="max-height:240px;overflow:auto"></div><button id="scp-use-dir" class="secondary-btn">Choisir ce dossier</button></section></div>
+    <div class="scp-options"><label>Sens du transfert<select id="scp-direction"><option value="upload">Envoyer vers le serveur</option><option value="download">Télécharger depuis le serveur</option></select></label>
+    <label>Type de source<select id="scp-kind"><option value="file">Fichier</option><option value="directory">Dossier</option></select></label></div><label>Source / destination locale<div class="cloud-path"><input id="scp-local" readonly placeholder="Choisir un fichier"><button id="scp-pick" class="secondary-btn">Parcourir…</button></div></label>
+    <label>Chemin distant<div class="cloud-path"><input id="scp-remote" placeholder="/var/tmp/fichier.txt" maxlength="8192"><button id="scp-browse" class="secondary-btn">Parcourir…</button></div></label><div class="scp-dual-pane" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><section id="scp-local-browser"><strong>Ordinateur local</strong><div class="cloud-path"><button id="scp-local-up" class="secondary-btn">↑</button><input id="scp-local-dir" value="~" aria-label="Dossier local"><button id="scp-local-go" class="secondary-btn">Ouvrir</button></div><div id="scp-local-entries" style="height:240px;overflow:auto"></div><div class="scp-pane-actions"><button id="scp-local-use" class="secondary-btn">Choisir ce dossier</button><button id="scp-refresh-local" class="secondary-btn">↻ Actualiser</button></div></section><section id="scp-browser"><strong>Serveur distant</strong><div class="cloud-path"><button id="scp-up" class="secondary-btn">↑ Parent</button><input id="scp-dir" value="/" aria-label="Dossier distant"><button id="scp-go" class="secondary-btn">Ouvrir</button></div><div id="scp-entries" style="max-height:240px;overflow:auto"></div><div class="scp-pane-actions"><button id="scp-use-dir" class="secondary-btn">Choisir ce dossier</button><button id="scp-refresh-remote" class="secondary-btn">↻ Actualiser</button></div></section></div>
     <small>Fichiers et dossiers dans les deux sens, sans écrasement. Serveur POSIX avec OpenSSH scp et, pour l'envoi, mktemp et ln -T. Les mêmes règles SSH et de vérification d'hôte s'appliquent.</small>
     <div class="cloud-actions"><button id="scp-start" class="primary-btn">Transférer</button><button id="scp-cancel" class="secondary-btn" disabled>Annuler</button></div>
-    <div class="cloud-actions"><button id="scp-add-local">Ajouter sélection locale →</button><button id="scp-add-remote">← Ajouter sélection distante</button><button id="scp-mkdir-local">Nouveau dossier local</button><button id="scp-mkdir-remote">Nouveau dossier distant</button></div><div class="cloud-actions"><button id="scp-run-queue">Exécuter la file</button><button id="scp-retry-queue">Réessayer les échecs</button><button id="scp-clear-queue">Vider la file</button></div><div id="scp-queue" style="max-height:160px;overflow:auto"></div><progress id="scp-progress" max="100" value="0"></progress><p id="scp-status" role="status"></p>
+    <div class="cloud-actions"><button id="scp-add-local">Ajouter sélection locale →</button><button id="scp-add-remote">← Ajouter sélection distante</button><button id="scp-mkdir-local">Nouveau dossier local</button><button id="scp-mkdir-remote">Nouveau dossier distant</button></div><div class="cloud-actions"><button id="scp-run-queue">Exécuter la file</button><button id="scp-retry-queue">Réessayer les échecs</button><button id="scp-clear-queue">Vider la file</button></div><strong class="scp-queue-title">File de transferts</strong><div id="scp-queue" style="max-height:160px;overflow:auto"></div><progress id="scp-progress" max="100" value="0"></progress><p id="scp-status" role="status"></p>
     <p id="scp-error" class="form-error" role="alert"></p></div>`);
   const sq=id=>scp.querySelector('#'+id);
   let scpRun=null,scpTab=null;
   function scpBusy(b){
-    for(const id of ['scp-direction','scp-kind','scp-pick','scp-remote','scp-browse','scp-local-up','scp-local-go','scp-local-dir','scp-local-use','scp-up','scp-go','scp-dir','scp-use-dir','scp-start','scp-add-local','scp-add-remote','scp-run-queue','scp-retry-queue','scp-clear-queue','scp-mkdir-local','scp-mkdir-remote'])sq(id).disabled=b;
+    for(const id of ['scp-direction','scp-kind','scp-pick','scp-remote','scp-browse','scp-local-up','scp-local-go','scp-local-dir','scp-local-use','scp-up','scp-go','scp-dir','scp-use-dir','scp-start','scp-add-local','scp-add-remote','scp-run-queue','scp-retry-queue','scp-clear-queue','scp-mkdir-local','scp-mkdir-remote','scp-refresh-local','scp-refresh-remote'])sq(id).disabled=b;
     sq('scp-cancel').disabled=!b;scp.querySelector('.dialog-head button').disabled=b;
   }
   scp.addEventListener('cancel',e=>{if(queueRunning)e.preventDefault();});
@@ -308,7 +309,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       const data=await invoke('local_list',{path});
       if(generation!==localGeneration||!scp.open)return;
       selections.local.clear();localDirectory=data.path;sq('scp-local-dir').value=data.path;list.replaceChildren();
-      for(const entry of data.entries){
+      for(const entry of [...data.entries].sort((a,b)=>Number(b.kind==='directory')-Number(a.kind==='directory')||a.name.localeCompare(b.name,undefined,{numeric:true}))){
         if(!['directory','file'].includes(entry.kind))continue;
         const b=button((entry.kind==='directory'?'📁 ':'📄 ')+entry.name,()=>{
           if(scpRun||queueRunning)return;
@@ -320,6 +321,8 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     }catch(e){if(generation===localGeneration){list.replaceChildren(el('p','',String(e)));}}
   }
   sq('scp-local-go').onclick=()=>browseLocal(sq('scp-local-dir').value);
+  sq('scp-refresh-local').onclick=()=>browseLocal(localDirectory);
+  sq('scp-local-dir').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!queueRunning)browseLocal(e.target.value);}};
   sq('scp-local-up').onclick=()=>browseLocal(parent(localDirectory));
   sq('scp-local-use').onclick=()=>{
     if(scpRun)return;
@@ -338,26 +341,31 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     if(result.code!==0)throw Error('Impossible de lire ce dossier (find GNU et droits de lecture requis).');
     const parts=result.stdout.split('\0');if(parts.pop()!==''||parts.length%2)throw Error('Liste distante invalide.');
     selections.remote.clear();remoteDirectory=path;sq('scp-dir').value=path;list.replaceChildren();
-    for(let i=0;i<parts.length;i+=2){
-      const kind=parts[i],name=parts[i+1];
+    const entries=[];for(let i=0;i<parts.length;i+=2)entries.push({kind:parts[i],name:parts[i+1]});
+    entries.sort((a,b)=>Number(b.kind==='d')-Number(a.kind==='d')||a.name.localeCompare(b.name,undefined,{numeric:true}));
+    for(const {kind,name} of entries){
       if(!['d','f'].includes(kind)||!name||name==='.'||name==='..'||/[\/\x00-\x1f\x7f]/.test(name))continue;
       const target=join(path,name);
       const b=button((kind==='d'?'📁 ':'📄 ')+name,()=>{if(scpRun)return;if(kind==='d')browseSafe(target);else if(sq('scp-direction').value==='download'){sq('scp-kind').value='file';sq('scp-remote').value=target;sq('scp-local').value='';}});
       b.style.flex='1';b.style.textAlign='left';const row=el('div');row.style.display='flex';row.append(b);selectScp('remote',{path:target,name,kind},row);list.append(row);
     }
   }
-  function browseSafe(path){browseScp(path).catch(e=>{sq('scp-error').textContent=String(e);sq('scp-entries').replaceChildren();});}
+  function browseSafe(path){const pending=browseScp(path),generation=browseGeneration;pending.catch(e=>{if(generation!==browseGeneration||!scp.open)return;sq('scp-error').textContent=String(e);sq('scp-entries').replaceChildren(el('p','',String(e)));});}
   sq('scp-browse').onclick=()=>{sq('scp-browser').hidden=false;browseSafe(parent(sq('scp-remote').value||'/'));};
   sq('scp-go').onclick=()=>browseSafe(sq('scp-dir').value);
+  sq('scp-refresh-remote').onclick=()=>browseSafe(remoteDirectory);
+  sq('scp-dir').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!queueRunning)browseSafe(e.target.value);}};
   sq('scp-up').onclick=()=>browseSafe(parent(sq('scp-dir').value));
   sq('scp-use-dir').onclick=()=>{if(scpRun)return;if(sq('scp-direction').value==='download'){const path=sq('scp-dir').value;if(path==='/'){sq('scp-error').textContent='Choisissez un sous-dossier distant.';return;}sq('scp-kind').value='directory';sq('scp-remote').value=path;sq('scp-local').value='';return;}const local=sq('scp-local').value.split(String.fromCharCode(92)).join('/');const name=local.split('/').filter(Boolean).at(-1);if(!name){sq('scp-error').textContent='Choisissez d’abord la source locale.';return;}sq('scp-remote').value=join(sq('scp-dir').value,name);};
   let queueRunning=false,queueStop=false,queue=[],dragSide=null;
   const selections={local:new Map(),remote:new Map()};
   function renderQueue(){
     const list=sq('scp-queue');list.replaceChildren();
+    if(!queue.length)list.append(el('p','empty-list','Aucun transfert en attente.'));
     for(const job of queue){const row=el('div','',job.status+' · '+job.source+' → '+job.dest);row.title=job.error||'';list.append(row);}
   }
   function selectScp(side,entry,container){
+    container.classList.add('scp-entry');
     const cb=el('input');cb.type='checkbox';cb.setAttribute('aria-label','Sélectionner '+entry.name);
     cb.onchange=()=>{if(queueRunning){cb.checked=selections[side].has(entry.path);return;}if(cb.checked)selections[side].set(entry.path,entry);else selections[side].delete(entry.path);};
     container.prepend(cb);container.draggable=true;
