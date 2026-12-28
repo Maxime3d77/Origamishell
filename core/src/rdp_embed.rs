@@ -37,6 +37,15 @@ impl Embedded {
         Ok(this)
     }
     pub fn id(&self)->Window{self.window}
+    pub fn keyboard_window(&self,pid:u32)->Result<Window>{
+        if !self.shown{return Err("Le bureau RDP est masqué.".into());}
+        let atom=self.conn.intern_atom(false,b"_NET_WM_PID").map_err(err)?.reply().map_err(err)?.atom;
+        for child in self.conn.query_tree(self.window).map_err(err)?.reply().map_err(err)?.children{
+            let owned=self.conn.get_property(false,child,atom,AtomEnum::CARDINAL,0,1).ok().and_then(|r|r.reply().ok()).and_then(|r|r.value32().and_then(|mut v|v.next()))==Some(pid);
+            if owned && self.conn.get_window_attributes(child).ok().and_then(|r|r.reply().ok()).is_some_and(|r|r.map_state==x11rb::protocol::xproto::MapState::VIEWABLE){return Ok(child);}
+        }
+        Err("Fenêtre clavier FreeRDP intégrée introuvable.".into())
+    }
     pub fn update(&mut self,mut rect:Viewport,child_pid:Option<u32>)->Result<()> {
         if !rect.valid(){return Err("Zone RDP intégrée invalide".into());}
         let geom=self.conn.get_geometry(self.parent).map_err(err)?.reply().map_err(err)?;
