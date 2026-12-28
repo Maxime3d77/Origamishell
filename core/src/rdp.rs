@@ -59,7 +59,8 @@ fn arguments_with_clipboard(host: &Host, major: u8, explicit_clipboard: bool) ->
         clipboard_option(opts.clipboard, explicit_clipboard).into(),
         format!("/t:OrigamiShell — {}", host.name.chars().filter(|c| !c.is_control()).collect::<String>())];
     args.push(format!("/wm-class:{}", crate::rdp_branding::DEFAULT_CLASS));
-    if opts.security == "auto" { args.push(if major >= 3 { "/sec:rdp:off" } else { "-sec-rdp" }.into()); }
+    if opts.security == "auto" { /* Let FreeRDP negotiate NLA, TLS, or legacy RDP in its secure preference order. */ }
+    else if opts.security == "rdp" { args.push(if major >= 3 { "/sec:rdp:off" } else { "-sec-rdp" }.into()); }
     else { args.push(format!("/sec:{}", opts.security)); }
     args.push(format!("/network:{}", opts.network));
     if opts.color_depth != 0 { args.push(format!("/bpp:{}", opts.color_depth)); }
@@ -307,6 +308,9 @@ mod tests {
         assert!(diagnose("ERRCONNECT_LOGON_FAILURE secret-never-forwarded").unwrap().1.contains("Authentification"));
         assert!(diagnose("secret-never-forwarded").is_none());
         h.rdp.security="auto".into();
+        assert!(!arguments_for(&h,2).unwrap().iter().any(|a| a.contains("sec-rdp") || a.starts_with("/sec:")));
+        assert!(!arguments_for(&h,3).unwrap().iter().any(|a| a.starts_with("/sec:")));
+        h.rdp.security="rdp".into();
         assert!(arguments_for(&h,2).unwrap().contains(&"-sec-rdp".into()));
         assert!(arguments_for(&h,3).unwrap().contains(&"/sec:rdp:off".into()));
         h.rdp.monitors = "0,/cert:ignore".into(); assert!(arguments_for(&h,3).is_err());

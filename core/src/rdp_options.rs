@@ -49,7 +49,7 @@ impl RdpOptions {
         if !(640..=8192).contains(&self.width) || !(480..=8192).contains(&self.height) {
             return Err("Résolution RDP invalide (640×480 à 8192×8192)".into());
         }
-        if !matches!(self.certificate.as_str(), "strict" | "tofu" | "ignore") || !matches!(self.security.as_str(), "nla" | "tls" | "auto") {
+        if !matches!(self.certificate.as_str(), "strict" | "tofu" | "ignore") || !matches!(self.security.as_str(), "nla" | "tls" | "auto" | "rdp") {
             return Err("Politique de sécurité RDP invalide".into());
         }
         if !self.share_folder.is_empty() && (!Path::new(&self.share_folder).is_absolute() && !self.share_folder.starts_with('/') && !(self.share_folder.as_bytes().get(1)==Some(&b':') && matches!(self.share_folder.as_bytes().get(2),Some(b'/'|b'\\'))) && !self.share_folder.starts_with(r"\\") || self.share_folder.len() > 4096 || self.share_folder.chars().any(|c| c.is_control() || c == ',')) {
