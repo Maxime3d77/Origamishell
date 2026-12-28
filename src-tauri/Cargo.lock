@@ -3235,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "origamishell-core"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
