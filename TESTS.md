@@ -1,11 +1,13 @@
 # Vérifications de l'alpha
 
-## RDP intégré après la 0.8.9
+## Recette 0.8.10-alpha
 
 - **Linux X11 ou XWayland.** Lancer une session lente avec FreeRDP et attendre que le bureau apparaisse. Dans un éditeur distant de test, saisir des lettres, des chiffres et des caractères accentués. Vérifier la saisie après un changement d’onglet et une réduction de la fenêtre. Tester « Reprendre le clavier RDP » sans reconnexion.
 - **Destination des touches.** Ouvrir la recherche locale, un dialogue, un autre logiciel et un second onglet. Vérifier à chaque fois que le texte arrive uniquement dans la cible active. Tester deux bureaux côte à côte sans transfert de focus au simple survol.
 - **Windows.** Ouvrir en onglet un profil qui fonctionne en fenêtre séparée. Vérifier les invites natives, l’apparition du bureau, la saisie et le redimensionnement. Déplacer la fenêtre entre deux écrans puis la réduire. Le bureau doit suivre la zone de l’onglet et rester masqué si l’onglet est inactif ou si un dialogue est ouvert.
 - **Retour en fenêtre séparée.** En cas de refus du positionnement par Windows, contrôler que le même client reste ouvert, sans deuxième authentification automatique. Une nouvelle tentative avec saisie manuelle doit conserver le mode séparé. Rouvrir le profil et vérifier que son mode enregistré et ses paramètres de sécurité restent inchangés.
+
+- **Mise à jour.** Depuis la 0.8.9, vérifier la détection de la 0.8.10 sur Windows, DEB et AppImage. Après installation, rouvrir le coffre et vérifier les profils existants.
 
 ## Recette 0.8.9-alpha
 - Sur Windows, enregistrer une nouvelle connexion SSH avec un compte du coffre et choisir « Enregistrer et connecter ». Vérifier l’empreinte sur un canal indépendant. Après acceptation, contrôler l’invite et une commande dès la première ouverture, puis reconnecter. Vérifier aussi le refus, une clé modifiée et l’authentification interactive.

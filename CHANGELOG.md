@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.10-alpha
+- Sous Linux X11 et XWayland, OrigamiShell attend que FreeRDP affiche le bureau avant de lui donner le clavier. Le bouton « Reprendre le clavier RDP » permet de récupérer la saisie dans l’onglet actif sans se reconnecter.
+- Sous Windows, le client RDP conserve sa fenêtre native et suit la position de l’onglet. Si Windows refuse le positionnement, OrigamiShell conserve la session en fenêtre séparée.
+- Après un essai en fenêtre séparée sous Windows, le bouton « Mot de passe manuel » conserve ce mode pour la nouvelle tentative. Le profil enregistré reste inchangé.
+
 ## 0.8.9-alpha
 - SSH ouvre un nouveau canal de sortie après approbation de la première empreinte. Les demandes d’authentification et l’invite peuvent ainsi apparaître dès la première connexion.
 - Sous Windows, OrigamiShell attend que la fenêtre RDP soit disponible et la réaffiche si le client la masque pendant la connexion. Le bouton « Essayer en fenêtre séparée » permet de relancer une fois la connexion sans modifier le mode enregistré.
