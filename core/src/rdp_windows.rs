@@ -93,7 +93,7 @@ impl RdpSessions{
                     Err(e)=>{diagnostic=Some(e);if let Ok(mut c)=running.child.lock(){let _=c.kill();}None}
                 }
             }else{None};
-            let started=std::time::Instant::now();let mut warned=false;let mut attached=false;
+            let mut started=std::time::Instant::now();let mut warned=false;let mut attached=false;
             let code=loop{
                 let status=running.child.lock().ok().and_then(|mut c|c.try_wait().ok());
                 match status{Some(Some(s))=>break s.code(),None=>break None,_=>{}}
@@ -102,13 +102,17 @@ impl RdpSessions{
                     if let Some(rect)=rect{
                         match display.update(rect){
                             Ok(true)=>{attached=true;output(RdpEvent::Embedded)},
+                            Ok(false) if attached && !display.has_child()=>{
+                                attached=false;warned=false;started=std::time::Instant::now();
+                                output(RdpEvent::Waiting{message:"Windows a fermé la fenêtre intégrée. En attente du nouveau bureau…".into()});
+                            },
                             Ok(false)=>{},
                             Err(e)=>{diagnostic=Some(e);if let Ok(mut c)=running.child.lock(){let _=c.kill();let _=c.wait();}break Some(1)}
                         }
                     }
                 }
-                if embedded&&!attached&&!warned&&started.elapsed()>Duration::from_secs(45){
-                    warned=true;output(RdpEvent::Waiting{message:"Windows n’a pas encore présenté le bureau à intégrer. Vérifiez les invites d’authentification avec Alt+Tab ; si la fenêtre distante reste indépendante, utilisez le mode séparé.".into()});
+                if embedded&&!attached&&!warned&&started.elapsed()>Duration::from_secs(15){
+                    warned=true;output(RdpEvent::Waiting{message:"Bureau toujours en attente. Vérifiez les invites Windows avec Alt+Tab ou essayez en fenêtre séparée.".into()});
                 }
                 std::thread::sleep(Duration::from_millis(100));
             };

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.9-alpha
+- SSH ouvre un nouveau canal de sortie après approbation de la première empreinte. Les demandes d’authentification et l’invite peuvent ainsi apparaître dès la première connexion.
+- Sous Windows, OrigamiShell attend que la fenêtre RDP soit disponible et la réaffiche si le client la masque pendant la connexion. Le bouton « Essayer en fenêtre séparée » permet de relancer une fois la connexion sans modifier le mode enregistré.
+- Les profils disposent de neuf icônes Windows Server de 2003 à 2025, y compris les versions 2008 R2 et 2012 R2.
+- Ctrl+K est transmis au terminal qui a le focus. Hors du terminal, il ouvre la palette de commandes.
+
 ## 0.8.3-alpha
 - VNC : intégration native du bureau authentifié TigerVNC en onglet Windows/X11, après identification de la fenêtre du processus lancé ; mode séparé, masquage et dimensionnement. Invites d’authentification et certificats natives. Wayland natif non intégré, viewer Windows toujours à installer.
 - SCP historique : transfert unitaire bidirectionnel sur SSH exec sans SFTP, progression et annulation. Validation des en-têtes et noms, staging privé, publication atomique sans écrasement. Serveur POSIX avec OpenSSH scp et GNU coreutils pour l’envoi ; aucune copie récursive ni reprise SCP pour l’instant.

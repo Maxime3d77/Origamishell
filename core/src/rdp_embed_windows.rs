@@ -46,9 +46,14 @@ fn window_matches(hwnd:HWND,viewer:Viewer)->bool{
     n>0&&viewer_match(viewer,&class,&String::from_utf16_lossy(&title[..n as usize]))
 }
 struct Search{pid:u32,found:HWND,viewer:Viewer}
+// mstsc can create its container before it finishes prompting the user.
+// Leave modal security and credential dialogs in control of their owner.
+fn ready_for_embedding(hwnd:HWND,viewer:Viewer)->bool{
+    viewer!=Viewer::Rdp || unsafe { GetWindowLongPtrW(hwnd,GWL_STYLE) & WS_DISABLED as isize == 0 }
+}
 unsafe extern "system" fn enumerate(hwnd:HWND,p:LPARAM)->BOOL{
     let search=unsafe{&mut *(p as *mut Search)};
-    if owns(hwnd,search.pid)&&window_matches(hwnd,search.viewer)&&unsafe{IsWindowVisible(hwnd)!=0&&GetWindow(hwnd,GW_OWNER).is_null()}{
+    if owns(hwnd,search.pid)&&window_matches(hwnd,search.viewer)&&ready_for_embedding(hwnd,search.viewer)&&unsafe{IsWindowVisible(hwnd)!=0&&GetWindow(hwnd,GW_OWNER).is_null()}{
         search.found=hwnd;0
     }else{1}
 }
@@ -94,6 +99,7 @@ pub(crate) struct Embedded{parent:HWND,pid:u32,child:HWND,last:Option<Viewport>,
 impl Embedded{
     pub(crate) fn new(parent:usize,pid:u32)->Result<Self>{Self::for_viewer(parent,pid,Viewer::Rdp)}
     pub(crate) fn new_vnc(parent:usize,pid:u32)->Result<Self>{Self::for_viewer(parent,pid,Viewer::Vnc)}
+    pub(crate) fn has_child(&self)->bool{!self.child.is_null()}
     fn for_viewer(parent:usize,pid:u32,viewer:Viewer)->Result<Self>{
         let parent=parent as HWND;
         if !owns(parent,std::process::id()){return Err("Fenêtre principale Windows introuvable.".into())}
@@ -103,7 +109,10 @@ impl Embedded{
     pub(crate) fn update(&mut self,rect:Viewport)->Result<bool>{
         if !rect.valid(){return Err("Zone RDP intégrée invalide.".into())}
         if !owns(self.parent,std::process::id()){return Err("Fenêtre principale fermée.".into())}
-        if !owns(self.child,self.pid)||unsafe{GetParent(self.child)!=self.parent}{self.child=null_mut();self.last=None;}
+        if !owns(self.child,self.pid)||unsafe{GetParent(self.child)!=self.parent}
+            ||(self.viewer==Viewer::Rdp&&!window_matches(self.child,self.viewer)){
+            self.child=null_mut();self.last=None;
+        }
         let mut attached=false;
         if self.child.is_null(){
             let hwnd=find_viewer(self.pid,self.viewer);
@@ -114,7 +123,11 @@ impl Embedded{
         let mut bounds=RECT::default();
         if unsafe{GetClientRect(self.parent,&mut bounds)}==0{return Err(err(std::io::Error::last_os_error()))}
         let rect=rect.clip(bounds,unsafe{IsIconic(self.parent)!=0});
-        if self.last!=Some(rect){
+        // mstsc can hide its own container during the transition from a
+        // login prompt to the desktop, even when the viewport did not move.
+        let restore=self.viewer==Viewer::Rdp && rect.visible && ready_for_embedding(self.child,self.viewer)
+            && unsafe{GetWindowLongPtrW(self.child,GWL_STYLE) & WS_VISIBLE as isize == 0};
+        if self.last!=Some(rect)||restore{
             // Do not activate RDP on tab switch/dialog close. A click gives it focus.
             if rect.visible{
                 if unsafe{SetWindowPos(self.child,HWND_TOP,rect.x,rect.y,i32::from(rect.width),i32::from(rect.height),SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS|SWP_SHOWWINDOW)}==0{
@@ -163,6 +176,11 @@ mod tests{
             assert!(!parent.is_null());
             let child=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),WS_OVERLAPPEDWINDOW,0,0,320,240,null_mut(),null_mut(),null_mut(),null_mut());
             assert!(!child.is_null());
+            let style=GetWindowLongPtrW(child,GWL_STYLE);
+            set_long(child,GWL_STYLE,style|WS_DISABLED as isize).unwrap();
+            assert!(!ready_for_embedding(child,Viewer::Rdp));
+            set_long(child,GWL_STYLE,style).unwrap();
+            assert!(ready_for_embedding(child,Viewer::Rdp));
             assert!(attach_owned(child,parent,std::process::id().wrapping_add(1)).is_err());
             attach_owned(child,parent,std::process::id()).unwrap();
             assert_eq!(GetParent(child),parent);
@@ -227,6 +245,16 @@ mod tests{
             let mut size=RECT::default();unsafe{GetClientRect(viewport.child,&mut size);}
             if unsafe{IsWindowVisible(viewport.child)}!=0&&size.right==350&&size.bottom==240{break}
             assert!(started.elapsed()<Duration::from_secs(5),"le viewport initial ne s’est pas redimensionné");pump();
+        }
+        // Simulate mstsc hiding its container after the security warning.
+        unsafe{ShowWindowAsync(viewport.child,SW_HIDE);}
+        let started=Instant::now();
+        while unsafe{IsWindowVisible(viewport.child)}!=0{
+            assert!(started.elapsed()<Duration::from_secs(5),"fixture did not hide");pump();
+        }
+        while unsafe{IsWindowVisible(viewport.child)}==0{
+            assert!(started.elapsed()<Duration::from_secs(5),"hidden mstsc did not recover at the same size");
+            viewport.update(rect).unwrap();pump();
         }
         rect.visible=false;viewport.update(rect).unwrap();
         let started=Instant::now();

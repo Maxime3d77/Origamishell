@@ -1,4 +1,5 @@
 import {HOST_ICONS,hostIcon} from './host-icons.js';
+import {openTerminal} from './terminal-open.js';
 import {getVersion} from '@tauri-apps/api/app';
 import {version as buildVersion} from '../package.json';
 import {getCurrentWindow} from '@tauri-apps/api/window';
@@ -445,19 +446,23 @@ function rdpViewport(tab,visible){
   if(r.width>=10&&r.height>=10)tab.lastRect={x:Math.max(0,Math.round((r.left+4)*scale)),y:Math.max(0,Math.round((r.top+4)*scale)),width:Math.max(1,Math.min(8192,Math.round((r.width-8)*scale))),height:Math.max(1,Math.min(8192,Math.round((r.height-8)*scale)))};
   return {...(tab.lastRect||{x:0,y:0,width:640,height:480}),visible:!!visible&&r.width>=10&&r.height>=10};
 }
+function paneVisible(tab){
+  return !tab.panel.hidden&&!document.querySelector('dialog[open],.tab-context-menu:not([hidden])')&&!document.hidden;
+}
 async function syncRdpViewports(){
   if(!isDesktop)return;
   for(const tab of tabs.values()){
     if(!['rdp','vnc'].includes(tab.mode)||!tab.embeddedRunning||!tab.runId||tab.viewportBusy)continue;
-    const run=tab.runId,rect=rdpViewport(tab,tab.state==='running'&&!tab.panel.hidden&&!document.querySelector('dialog[open],.tab-context-menu:not([hidden])')&&!document.hidden);
-    tab.viewportBusy=true;try{await invoke(tab.mode==='vnc'?'vnc_viewport':'rdp_viewport',{id:run,rect});}catch(e){if(tab.runId===run&&tab.state==='running'){tab.embeddedRunning=false;tab.state='error';tab.status.textContent='Affichage '+tab.mode.toUpperCase()+' intégré indisponible : '+e+' · Réessayez en fenêtre séparée.';try{await invoke(tab.mode==='vnc'?'vnc_close':'rdp_close',{id:run});}catch{}renderTabs();renderStatus();}}finally{tab.viewportBusy=false;}
+    const active=()=>tab.state==='running'||(tab.mode==='rdp'&&tab.state==='connecting'&&tab.embeddedRunning);
+    const run=tab.runId,rect=rdpViewport(tab,active()&&paneVisible(tab));
+    tab.viewportBusy=true;try{await invoke(tab.mode==='vnc'?'vnc_viewport':'rdp_viewport',{id:run,rect});}catch(e){if(tab.runId===run&&active()){tab.embeddedRunning=false;tab.state='error';tab.status.textContent='Affichage '+tab.mode.toUpperCase()+' intégré indisponible : '+e+' · Réessayez en fenêtre séparée.';try{await invoke(tab.mode==='vnc'?'vnc_close':'rdp_close',{id:run});}catch{}renderTabs();renderStatus();}}finally{tab.viewportBusy=false;}
   }
 }
 setInterval(syncRdpViewports,250);
 const modalWatch=new MutationObserver(()=>syncRdpViewports());modalWatch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
 async function switchRdpView(tab){
   const mode=tab.host.rdp?.view_mode==='embedded'?'separate':'embedded';
-  if(tab.state==='running'&&!confirm('Changer le mode d’affichage va reconnecter la session RDP. Continuer ?'))return;
+  if((tab.state==='running'||tab.embeddedRunning)&&!confirm('Changer le mode d’affichage va reconnecter la session RDP. Continuer ?'))return;
   tab.host.rdp={...defaultRdp(),...tab.host.rdp,view_mode:mode};const h=config.hosts.find(x=>x.id===tab.host.id);
   if(h){h.rdp={...h.rdp,view_mode:mode};save();}
   await restart(tab);
@@ -477,6 +482,13 @@ function createRdpTab(host){
   const controls=el('div','rdp-controls');
   const tab={id,mode:'rdp',host:structuredClone(host),label,panel,state:'connecting',runId:null,status,term:null,chips,rdpHeading:left,engineLabel,rdpBody:body,detail,embeddedRunning:false,viewportBusy:false};
   controls.append(button('refresh','Reconnecter',()=>restart(tab),'primary-btn with-text'),button('lock','Mot de passe manuel',()=>restart(tab,true),'secondary-btn with-text'),button('edit','Modifier le profil',()=>openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host),'secondary-btn with-text'),button('x','Fermer',()=>closeTab(id),'secondary-btn with-text'));
+  if(isWindows){
+    tab.trySeparate=button('split','Essayer en fenêtre séparée',()=>{
+      if(tab.embeddedRunning&&!confirm('Fermer la tentative en cours et relancer Windows en fenêtre séparée pour cette fois ? Le profil restera inchangé.'))return;
+      restart(tab,tab.manualAuth,true);
+    },'secondary-btn with-text');
+    controls.prepend(tab.trySeparate);
+  }
   const viewButton=button('split','Basculer fenêtre / onglet',()=>switchRdpView(tab));tab.viewButton=viewButton;actions.append(button('shield','Ctrl + Alt + Suppr (distant)',()=>sendRdpShortcut(tab,'ctrl-alt-end')),button('activity','Gestionnaire des tâches',()=>sendRdpShortcut(tab,'ctrl-shift-esc')),button('layers','Fenêtre distante suivante',()=>sendRdpShortcut(tab,'ctrl-alt-tab')),button('monitor','Basculer plein écran',()=>sendRdpShortcut(tab,'ctrl-alt-break')),viewButton,button('edit','Configurer le copier-coller',()=>{openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host);$('#rdp-clipboard-section').open=true;$('#rdp-clipboard').focus();$('#rdp-clipboard-section').scrollIntoView({block:'center'});}),button('refresh','Reconnecter',()=>restart(tab)),button('x','Fermer la session',()=>closeTab(id)));
   card.append(visual,title,status,chips,detail,engineLabel,controls);body.append(card);panel.append(head,body);panelContainer.append(panel);tabs.set(id,tab);return tab;
 }
@@ -488,6 +500,10 @@ async function startRdp(tab,manual=false){
   const opts={...defaultRdp(),...host.rdp};
   if(opts.resolution_mode!=='custom'){const screenMode=opts.resolution_mode==='screen';const scale=window.devicePixelRatio||1;opts.width=Math.max(640,Math.min(8192,Math.round((screenMode?screen.availWidth:window.innerWidth)*scale)));opts.height=Math.max(480,Math.min(8192,Math.round((screenMode?screen.availHeight:window.innerHeight)*scale)));}
   const embedded=opts.view_mode==='embedded';
+  if(tab.trySeparate){
+    tab.trySeparate.hidden=!embedded;
+    tab.trySeparate.disabled=true;
+  }
   if(embedded){opts.fullscreen=false;opts.multimon=false;tab.detail.textContent='Bureau intégré à l’onglet. Le bouton en haut permet de revenir à une fenêtre séparée.';}else{tab.detail.textContent='Le bureau s’ouvre dans une fenêtre FreeRDP indépendante. Redimensionnez cette fenêtre pour adapter la session.';}
   tab.viewButton.hidden=false;
   if(isWindows)tab.detail.textContent=(embedded?'Bureau Windows intégré à l’onglet : les invites de sécurité ou de connexion peuvent rester dans une fenêtre native. ':'Bureau à distance Windows en fenêtre séparée. ')+(host.credential_id?'Compte du coffre transmis via le chiffrement Windows.':'Saisissez les identifiants dans la fenêtre native.')+' Résolution dynamique selon le serveur.';
@@ -512,14 +528,38 @@ async function startRdp(tab,manual=false){
     if(!await auth)throw Error('Authentification annulée.');
     if(!valid())return;
     const output=new Channel();
-    output.onmessage=event=>{if(!valid())return;if(event.type==='embedded'){tab.status.textContent='Bureau Windows intégré.';return;}if(event.type==='waiting'){tab.status.textContent=event.message;return;}if(event.type==='exit'){
-      tab.embeddedRunning=false;tab.state=event.code===0?'closed':'error';tab.status.textContent=event.code===0?'Session terminée.':(isWindows?'Le client RDP':'FreeRDP')+' s’est arrêté (code '+(event.code??'?')+'). '+(event.diagnostic||'Vérifiez la connexion, le certificat et les identifiants. Le code seul ne permet pas toujours d’identifier la cause.');renderTabs();renderStatus();
-    }};
-    await invoke('rdp_open',{id:run,host,password,viewport:embedded?rdpViewport(tab,false):null,output});
+    let displayed=false;
+    output.onmessage=event=>{
+      if(!valid()||tab.restarting||tab.state==='error'||tab.state==='closed')return;
+      if(event.type==='embedded'){
+        displayed=true;tab.embeddedRunning=true;tab.state='running';
+        tab.status.textContent='Bureau Windows intégré.';
+        syncRdpViewports();
+      }else if(event.type==='waiting'){
+        tab.state='connecting';tab.status.textContent=event.message;
+      }else if(event.type==='exit'){
+        tab.embeddedRunning=false;
+        tab.state=event.code===0?'closed':'error';
+        if(event.code===0){
+          tab.status.textContent=isWindows&&embedded&&!displayed
+            ?'Windows a fermé le client avant l’affichage du bureau. Essayez en fenêtre séparée pour voir les invites de connexion.'
+            :'Session terminée.';
+        }else{
+          tab.status.textContent=(isWindows?'Le client RDP':'FreeRDP')+' s’est arrêté (code '+(event.code??'?')+'). '+(event.diagnostic||'Vérifiez la connexion, le certificat et les identifiants.');
+        }
+      }else return;
+      renderTabs();renderStatus();
+    };
+    await invoke('rdp_open',{id:run,host,password,viewport:embedded?rdpViewport(tab,isWindows&&paneVisible(tab)):null,output});
     if(!valid()){await invoke('rdp_close',{id:run});return;}
-    if(tab.state==='connecting'){tab.state='running';tab.embeddedRunning=embedded;tab.status.textContent=embedded?(isWindows?'En attente du bureau intégré. Utilisez Alt+Tab si une invite Windows apparaît.':'Bureau intégré lancé · authentification en cours.'):'Fenêtre RDP lancée · authentification ou session en cours. Utilisez Alt+Tab pour la retrouver.';syncRdpViewports();}
+    if(tab.state==='connecting'){
+      tab.embeddedRunning=embedded;
+      if(!isWindows||!embedded)tab.state='running';
+      tab.status.textContent=embedded?(isWindows?'En attente du bureau intégré. Vérifiez les invites Windows avec Alt+Tab.':'Bureau intégré lancé · authentification en cours.'):'Fenêtre RDP lancée · authentification ou session en cours. Utilisez Alt+Tab pour la retrouver.';
+      syncRdpViewports();
+    }
   }catch(e){if(valid()){tab.state='error';tab.status.textContent=String(e);}}
-  finally{password='';if(valid()){renderTabs();renderStatus();}}
+  finally{password='';if(valid()){if(tab.trySeparate)tab.trySeparate.disabled=false;renderTabs();renderStatus();}}
 }
 async function switchVncView(tab){
   const embedded=tab.host.vnc?.embedded===false;
@@ -572,7 +612,7 @@ term.onData(data=>{if(tab.state!=='running'||!tab.runId)return;tab.remoteCwd=nul
 term.onResize(({rows,cols})=>{if(tab.runId&&tab.state==='running')invoke('session_resize',{id:tab.runId,rows,cols}).catch(()=>{});});
 term.attachCustomKeyEventHandler(event=>{if(event.type==='keydown'&&event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'){const q=prompt('Rechercher dans le terminal');if(q)search.findNext(q);return false;}return true;});
 tab.observer=new ResizeObserver(()=>fit(tab));tab.observer.observe(mount);return tab;}
-async function start(tab,manual=false,automatic=false){tab.manualAuth=manual;if(tab.mode==='vnc')return startVnc(tab);if(tab.mode==='rdp')return startRdp(tab,manual);if(!isDesktop){tab.state='error';tab.term.writeln('\x1b[33mMode aperçu : lancez OrigamiShell via Tauri pour ouvrir un vrai terminal.\x1b[0m');renderTabs();renderStatus();return;}const run=crypto.randomUUID();tab.runId=run;tab.remoteCwd=null;if(tab.pqLabel){tab.pqLabel.className='pq-label';tab.pqLabel.textContent=tab.host?.quantum_policy==='require'?'PQ exigé':'PQ préféré';tab.pqLabel.title='Politique configurée ; échange non confirmé';}tab.tail='';tab.decoder=new TextDecoder();tab.state='connecting';renderTabs();renderStatus();fit(tab);const output=new Channel();output.onmessage=event=>{if(event.type==='auth_challenge'){queueSshChallenge(tab,run,event,automatic);return;}if(tab.runId!==run||!tabs.has(tab.id))return;if(event.type==='auth_notice'){tab.usedInteractive=true;tab.term.writeln('\r\n[OrigamiShell · serveur SSH] '+[event.name,event.instructions].filter(Boolean).join(' — ').replace(/[\x00-\x1f\x7f]/g,' '));return;}if(event.type==='security'){tab.pqLabel.textContent=event.hybrid?'PQ hybride · initial':'Échange classique';tab.pqLabel.className='pq-label '+(event.hybrid?'pq-ok':'pq-warn');tab.pqLabel.title=event.algorithm+' (échange initial, authentification serveur distincte)';tab.term.writeln('\r\n[OrigamiShell] Échange initial : '+event.algorithm);return;}if(event.type==='data'){const bytes=bytesFromBase64(event.base64);tab.tail=(tab.tail+tab.decoder.decode(bytes,{stream:true})).slice(-8192);tab.term.write(bytes,()=>tab.color.schedule());}else if(event.type==='error'){tab.tail=(tab.tail+String(event.message)).slice(-8192);tab.term.writeln('\r\n[OrigamiShell] '+String(event.message).replace(/[\x00-\x1f\x7f]/g,''));}else if(event.type==='exit'){tab.state='closed';tab.term.writeln('\r\n\x1b[90m[Session terminée · code '+(event.code??'?')+']\x1b[0m');renderTabs();renderStatus();if(!automatic&&!tab.closing&&tab.mode==='ssh'&&event.code===255&&tab.tail.includes('REMOTE HOST IDENTIFICATION HAS CHANGED')){
+async function start(tab,manual=false,automatic=false){tab.manualAuth=manual;if(tab.mode==='vnc')return startVnc(tab);if(tab.mode==='rdp')return startRdp(tab,manual);if(!isDesktop){tab.state='error';tab.term.writeln('\x1b[33mMode aperçu : lancez OrigamiShell via Tauri pour ouvrir un vrai terminal.\x1b[0m');renderTabs();renderStatus();return;}const run=crypto.randomUUID();tab.runId=run;tab.remoteCwd=null;if(tab.pqLabel){tab.pqLabel.className='pq-label';tab.pqLabel.textContent=tab.host?.quantum_policy==='require'?'PQ exigé':'PQ préféré';tab.pqLabel.title='Politique configurée ; échange non confirmé';}tab.tail='';tab.decoder=new TextDecoder();tab.state='connecting';renderTabs();renderStatus();fit(tab);const onOutput=event=>{if(event.type==='auth_challenge'){queueSshChallenge(tab,run,event,automatic);return;}if(tab.runId!==run||!tabs.has(tab.id))return;if(event.type==='auth_notice'){tab.usedInteractive=true;tab.term.writeln('\r\n[OrigamiShell · serveur SSH] '+[event.name,event.instructions].filter(Boolean).join(' — ').replace(/[\x00-\x1f\x7f]/g,' '));return;}if(event.type==='security'){tab.pqLabel.textContent=event.hybrid?'PQ hybride · initial':'Échange classique';tab.pqLabel.className='pq-label '+(event.hybrid?'pq-ok':'pq-warn');tab.pqLabel.title=event.algorithm+' (échange initial, authentification serveur distincte)';tab.term.writeln('\r\n[OrigamiShell] Échange initial : '+event.algorithm);return;}if(event.type==='data'){const bytes=bytesFromBase64(event.base64);tab.tail=(tab.tail+tab.decoder.decode(bytes,{stream:true})).slice(-8192);tab.term.write(bytes,()=>tab.color.schedule());}else if(event.type==='error'){tab.tail=(tab.tail+String(event.message)).slice(-8192);tab.term.writeln('\r\n[OrigamiShell] '+String(event.message).replace(/[\x00-\x1f\x7f]/g,''));}else if(event.type==='exit'){tab.state='closed';tab.term.writeln('\r\n\x1b[90m[Session terminée · code '+(event.code??'?')+']\x1b[0m');renderTabs();renderStatus();if(!automatic&&!tab.closing&&tab.mode==='ssh'&&event.code===255&&tab.tail.includes('REMOTE HOST IDENTIFICATION HAS CHANGED')){
 const fp=tab.tail.match(/fingerprint for the [^\r\n]+[\r\n]+\s*(SHA256:[A-Za-z0-9+/]{43})/i)?.[1];
 if(fp){setTimeout(async()=>{if(!tabs.has(tab.id)||tab.runId!==run||tab.closing)return;
 if(!confirm('ATTENTION : la clé SSH de '+tab.host.address+' a changé.\n\nNouvelle empreinte : '+fp+'\n\nVérifiez cette empreinte depuis la console du serveur ou auprès de votre administrateur. Confirmez uniquement si elle correspond. Remplacer la clé enregistrée et reconnecter ?'))return;
@@ -605,15 +645,12 @@ if(isWindows&&tab.mode!=='local'&&(manual||!tab.host?.credential_id)){
   if(choice.kind!=='openssh')manualCredential=choice;
 }
 const request={id:run,mode:tab.mode,host:tab.host,rows:tab.term.rows,cols:tab.term.cols,manual_auth:manualMode,allow_interactive:!automatic};
-try{await invoke('session_open',{request,output,manualCredential});}catch(e){
-  const match=!automatic&&String(e).match(/^SSH_HOST_UNKNOWN:(SHA256:[A-Za-z0-9+/=]+)$/);
-  if(!match)throw e;
-  if(!tabs.has(tab.id)||tab.runId!==run||tab.closing)return;
-  const accepted=confirm('Première connexion SSH à '+tab.host.address+':'+tab.host.port+'\n\nEmpreinte du serveur : '+match[1]+'\n\nComparez cette empreinte avec celle communiquée par votre administrateur. N’acceptez que si elles correspondent.\n\nEnregistrer cette empreinte ?');
-  if(!accepted)throw Error('Empreinte SSH non approuvée. Connexion annulée.');
-  if(!tabs.has(tab.id)||tab.runId!==run||tab.closing)return;
-  await invoke('session_open',{request:{...request,trusted_fingerprint:match[1]},output,manualCredential});
-}if(!tabs.has(tab.id)||tab.runId!==run){await invoke('session_close',{id:run});return;}if(tab.state==='connecting')tab.state='running';}catch(e){if(tab.runId===run){tab.state='error';tab.term.writeln('\r\n[OrigamiShell] '+String(e).replace(/[\x00-\x1f\x7f]/g,''));}}finally{dismissSshChallenge(run);if(manualCredential)manualCredential.value='';manualCredential=null;}renderTabs();renderStatus();fit(tab);}
+const opened=await openTerminal(request,{
+  invoke,Channel,manualCredential,onOutput,confirm:message=>window.confirm(message),
+  isCurrent:()=>tabs.has(tab.id)&&tab.runId===run&&!tab.closing
+});
+if(!opened)return;
+if(!tabs.has(tab.id)||tab.runId!==run){await invoke('session_close',{id:run});return;}if(tab.state==='connecting')tab.state='running';}catch(e){if(tab.runId===run){tab.state='error';tab.term.writeln('\r\n[OrigamiShell] '+String(e).replace(/[\x00-\x1f\x7f]/g,''));}}finally{dismissSshChallenge(run);if(manualCredential)manualCredential.value='';manualCredential=null;}renderTabs();renderStatus();fit(tab);}
 function openSession(mode,host=null,{manual=false,after=null,duplicate=false}={}){if(mode==='ssh'&&['rdp','vnc'].includes(host?.protocol))mode=host.protocol;const tab=createTab(mode,host);if(duplicate){
   const labels=new Set([...tabs.values()].filter(t=>t.id!==tab.id).map(t=>t.label));let n=2;while(labels.has(host.name+' · '+n))n++;tab.label=host.name+' · '+n;
 }
@@ -624,7 +661,10 @@ function duplicateSsh(tab,shareTmux=false){
   const host=duplicateSshHost(tab,shareTmux);if(!host)return;
   openSession('ssh',host,{manual:!!tab.manualAuth,after:tab.id,duplicate:true});
 }
-async function restart(tab,manual=false){if(tab.restarting||tab.closing)return;tab.restarting=true;const id=tab.runId;if(id&&isDesktop)try{await invoke(tab.mode==='vnc'?'vnc_close':tab.mode==='rdp'?'rdp_close':'session_close',{id});}catch(e){tab.restarting=false;notify('Fermeture impossible : '+e,true);return;}tab.restarting=false;clearTimeout(tab.reconnectTimer);tab.reconnectTimer=null;tab.retries=0;tab.color?.clear();tab.runId=null;tab.state='connecting';if(!tabs.has(tab.id))return;if(tab.host){const saved=config.hosts.find(h=>h.id===tab.host.id);if(saved&&(saved.protocol||'ssh')===(['rdp','vnc'].includes(tab.mode)?tab.mode:'ssh'))tab.host=structuredClone(saved);}tab.term?.reset();tab.queue=Promise.resolve();start(tab,manual);}
+async function restart(tab,manual=false,separateOnce=false){if(tab.restarting||tab.closing)return;tab.restarting=true;const id=tab.runId;if(id&&isDesktop)try{await invoke(tab.mode==='vnc'?'vnc_close':tab.mode==='rdp'?'rdp_close':'session_close',{id});}catch(e){tab.restarting=false;notify('Fermeture impossible : '+e,true);return;}tab.restarting=false;clearTimeout(tab.reconnectTimer);tab.reconnectTimer=null;tab.retries=0;tab.color?.clear();tab.runId=null;tab.state='connecting';if(!tabs.has(tab.id))return;if(tab.host){const saved=config.hosts.find(h=>h.id===tab.host.id);if(saved&&(saved.protocol||'ssh')===(['rdp','vnc'].includes(tab.mode)?tab.mode:'ssh'))tab.host=structuredClone(saved);}
+  // Only override the tab's own snapshot. Never persist a diagnostic retry.
+  if(tab.mode==='rdp'&&separateOnce)tab.host.rdp={...tab.host.rdp,view_mode:'separate'};
+  tab.term?.reset();tab.queue=Promise.resolve();start(tab,manual);}
 async function closeTab(id){const tab=tabs.get(id);if(!tab||tab.closing)return;tab.closing=true;const run=tab.runId;if(run&&isDesktop)try{await invoke(tab.mode==='vnc'?'vnc_close':tab.mode==='rdp'?'rdp_close':'session_close',{id:run});}catch(e){tab.closing=false;notify('Fermeture impossible : '+e,true);return;}tab.runId=null;clearTimeout(tab.reconnectTimer);tab.color?.dispose();tabs.delete(id);tab.observer?.disconnect();tab.term?.dispose();tab.panel.remove();if(active===id)active=[...tabs.keys()].at(-1)||null;if(secondary===id)secondary=null;showPanels();}
 function toggleSplit(){if(secondary){secondary=null;showPanels();return;}if(!active){notify('Ouvrez deux sessions pour les afficher côte à côte.');return;}const other=[...tabs.keys()].reverse().find(id=>active!==id);if(other){secondary=other;showPanels();}else{notify('Ouvrez une seconde session.');}}
 function openSftp(){remoteUI.openFiles();}

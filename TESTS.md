@@ -1,5 +1,11 @@
 # Vérifications de l'alpha
 
+## Recette 0.8.9-alpha
+- Sur Windows, enregistrer une nouvelle connexion SSH avec un compte du coffre et choisir « Enregistrer et connecter ». Vérifier l’empreinte sur un canal indépendant. Après acceptation, contrôler l’invite et une commande dès la première ouverture, puis reconnecter. Vérifier aussi le refus, une clé modifiée et l’authentification interactive.
+- En RDP Windows intégré, vérifier successivement l’avertissement de l’éditeur, les invites de connexion, l’affichage du bureau, le changement d’onglet et le redimensionnement. Annuler avant l’apparition du bureau et vérifier le message de fermeture. Essayer ensuite « Essayer en fenêtre séparée » et contrôler que le profil conserve le mode intégré et ses réglages de sécurité.
+- Sur Linux et Windows, modifier une connexion existante, choisir Windows Server 2025, enregistrer et rouvrir le profil. Tester Ctrl+K et Ctrl+U dans Nano sous tmux, puis Ctrl+K en dehors du terminal.
+- Depuis la 0.8.8, vérifier la détection et l’installation de la mise à jour, puis la conservation des profils et du coffre.
+
 Environnement de développement Debian, Rust stable 1.100.1, Node 24.
 
 - Rust : validation des adresses SSH, configuration locale et permissions 0600, exécution réelle d'une commande via PTY, création / déverrouillage d'un coffre, chiffrement effectif, rejet d'un mauvais mot de passe et rejet du fichier chiffré altéré.
