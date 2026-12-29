@@ -1,12 +1,10 @@
-//! Native Win32 viewport for the mstsc window owned by the session we launched.
-//! Never adopt an unrelated RDP window, credential prompt, or arbitrary HWND.
-//! Windows may reject cross-process parenting (integrity level/DPI policy);
-//! failures are surfaced so the user can reconnect in separate-window mode.
+//! Keep mstsc a native top-level window, owned by the application's frame.
+//! Only the TigerVNC viewer still uses cross-process child parenting.
 use crate::{err,Result};
 use serde::Deserialize;
 use std::ptr::null_mut;
 use windows_sys::core::BOOL;
-use windows_sys::Win32::{Foundation::{HWND,LPARAM,RECT,GetLastError,SetLastError},
+use windows_sys::Win32::{Foundation::{HWND,LPARAM,POINT,RECT,GetLastError,SetLastError},Graphics::Gdi::ClientToScreen,
     UI::WindowsAndMessaging::*};
 
 #[derive(Clone,Copy,Debug,Deserialize,PartialEq,Eq)]
@@ -95,11 +93,132 @@ fn attach_owned(child:HWND,parent:HWND,pid:u32)->Result<()> {
     }
     Ok(())
 }
+// Converting mstsc to a child with SetParent can move the desktop behind
+// the WebView, reset DPI handling, or break the client's own window logic.
+// Keep it above its owner only. Never mark it topmost or take input focus.
+struct NativeFrame {
+    hwnd:HWND,
+    style:isize,
+    ex_style:isize,
+    bounds:RECT,
+}
+pub(crate) struct RdpDesktop {
+    parent:HWND,
+    pid:u32,
+    frame:Option<NativeFrame>,
+    candidate:HWND,
+    last:Option<Viewport>,
+    visible_confirmed:bool,
+    misses:u8,
+}
+impl RdpDesktop {
+    pub(crate) fn new(parent:usize,pid:u32)->Result<Self>{
+        let parent=parent as HWND;
+        if !owns(parent,std::process::id()){return Err("Fenêtre principale Windows introuvable.".into())}
+        Ok(Self{parent,pid,frame:None,candidate:null_mut(),last:None,visible_confirmed:false,misses:0})
+    }
+    pub(crate) fn attached(&self)->bool{self.visible_confirmed}
+    fn matches(&self,hwnd:HWND)->bool{
+        owns(hwnd,self.pid)&&window_matches(hwnd,Viewer::Rdp)
+            && unsafe{GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CHILD as isize==0}
+    }
+    fn attach(&mut self,hwnd:HWND)->Result<()> {
+        if !self.matches(hwnd)||!ready_for_embedding(hwnd,Viewer::Rdp)
+            ||unsafe{!GetWindow(hwnd,GW_OWNER).is_null()||IsWindowVisible(hwnd)==0}{
+            return Err("La fenêtre RDP a changé pendant la connexion.".into());
+        }
+        unsafe{
+            let mut bounds=RECT::default();
+            if GetWindowRect(hwnd,&mut bounds)==0{return Err(err(std::io::Error::last_os_error()))}
+            let style=GetWindowLongPtrW(hwnd,GWL_STYLE);
+            let ex_style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+            if ex_style & WS_EX_TOPMOST as isize != 0 {
+                return Err("Le client RDP est en mode toujours visible.".into());
+            }
+            // Save everything before mutation. Drop rolls back even partial changes.
+            self.frame=Some(NativeFrame{hwnd,style,ex_style,bounds});
+            set_long(hwnd,GWLP_HWNDPARENT,self.parent as isize)?;
+            if GetWindow(hwnd,GW_OWNER)!=self.parent{return Err("Windows a refusé le rattachement du bureau.".into())}
+            let remove=(WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_MAXIMIZE) as isize;
+            set_long(hwnd,GWL_STYLE,(style & !remove)|WS_POPUP as isize)?;
+            set_long(hwnd,GWL_EXSTYLE,ex_style & !((WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE) as isize))?;
+        }
+        Ok(())
+    }
+    fn release(&mut self){
+        let Some(frame)=self.frame.take() else{return};
+        if !self.matches(frame.hwnd){return}
+        unsafe{
+            let owner=GetWindow(frame.hwnd,GW_OWNER);
+            if !owner.is_null()&&owner!=self.parent{return}
+            if owner==self.parent{let _=set_long(frame.hwnd,GWLP_HWNDPARENT,0);}
+            let _=set_long(frame.hwnd,GWL_STYLE,frame.style);
+            let _=set_long(frame.hwnd,GWL_EXSTYLE,frame.ex_style);
+            let r=frame.bounds;
+            SetWindowPos(frame.hwnd,null_mut(),r.left,r.top,r.right-r.left,r.bottom-r.top,
+                SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS|SWP_SHOWWINDOW);
+        }
+    }
+    pub(crate) fn update(&mut self,rect:Viewport)->Result<bool>{
+        if !rect.valid(){return Err("Zone RDP intégrée invalide.".into())}
+        if !owns(self.parent,std::process::id()){return Err("Fenêtre principale fermée.".into())}
+        if let Some(frame)=&self.frame{
+            if !self.matches(frame.hwnd){
+                self.frame=None;self.last=None;self.candidate=null_mut();self.visible_confirmed=false;self.misses=0;
+            }else if unsafe{GetWindow(frame.hwnd,GW_OWNER)!=self.parent}{
+                return Err("Windows a détaché la fenêtre du bureau.".into())
+            }
+        }
+        if self.frame.is_none(){
+            let hwnd=find_viewer(self.pid,Viewer::Rdp);
+            // A security or credential prompt can disable the container just
+            // after it first appears. Wait for two consecutive observations.
+            if hwnd.is_null()||hwnd!=self.candidate{self.candidate=hwnd;return Ok(false)}
+            self.attach(hwnd)?;
+        }
+        let hwnd=self.frame.as_ref().unwrap().hwnd;
+        let mut bounds=RECT::default();
+        if unsafe{GetClientRect(self.parent,&mut bounds)}==0{return Err(err(std::io::Error::last_os_error()))}
+        let mut target=rect.clip(bounds,unsafe{IsIconic(self.parent)!=0||IsWindowVisible(self.parent)==0});
+        let mut origin=POINT{x:target.x,y:target.y};
+        if unsafe{ClientToScreen(self.parent,&mut origin)}==0{return Err(err(std::io::Error::last_os_error()))}
+        // The parent can move between monitors without any DOM resize.
+        target.x=origin.x;target.y=origin.y;
+        let changed=self.last!=Some(target);
+        if changed{self.misses=0;}
+        let flags=SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS;
+        let frame_flag=if self.last.is_none(){SWP_FRAMECHANGED}else{0};
+        if !target.visible{
+            if (changed||unsafe{IsWindowVisible(hwnd)!=0}) &&
+                unsafe{SetWindowPos(hwnd,null_mut(),0,0,0,0,flags|frame_flag|SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE)}==0{
+                return Err(err(std::io::Error::last_os_error()))
+            }
+            self.last=Some(target);
+            return Ok(false)
+        }
+        if !ready_for_embedding(hwnd,Viewer::Rdp){return Ok(false)}
+        let mut actual=RECT::default();
+        let positioned=unsafe{IsWindowVisible(hwnd)!=0 && GetWindowRect(hwnd,&mut actual)!=0}
+            && (actual.left-target.x).abs()<=2 && (actual.top-target.y).abs()<=2
+            && (actual.right-actual.left-i32::from(target.width)).abs()<=2
+            && (actual.bottom-actual.top-i32::from(target.height)).abs()<=2;
+        if !changed&&positioned{
+            let first=!self.visible_confirmed;
+            self.visible_confirmed=true;self.misses=0;return Ok(first)
+        }
+        // A successful asynchronous request does not guarantee visibility.
+        // If mstsc rejects positioning, preserve the live native session.
+        if self.misses>=15{return Err("Windows n’a pas pu positionner le bureau dans l’onglet.".into())}
+        if unsafe{SetWindowPos(hwnd,null_mut(),target.x,target.y,target.width.into(),target.height.into(),
+            flags|frame_flag|SWP_SHOWWINDOW)}==0{return Err(err(std::io::Error::last_os_error()))}
+        self.misses+=1;self.last=Some(target);Ok(false)
+    }
+}
+impl Drop for RdpDesktop {fn drop(&mut self){self.release();}}
+
 pub(crate) struct Embedded{parent:HWND,pid:u32,child:HWND,last:Option<Viewport>,viewer:Viewer}
 impl Embedded{
-    pub(crate) fn new(parent:usize,pid:u32)->Result<Self>{Self::for_viewer(parent,pid,Viewer::Rdp)}
     pub(crate) fn new_vnc(parent:usize,pid:u32)->Result<Self>{Self::for_viewer(parent,pid,Viewer::Vnc)}
-    pub(crate) fn has_child(&self)->bool{!self.child.is_null()}
     fn for_viewer(parent:usize,pid:u32,viewer:Viewer)->Result<Self>{
         let parent=parent as HWND;
         if !owns(parent,std::process::id()){return Err("Fenêtre principale Windows introuvable.".into())}
@@ -109,8 +228,7 @@ impl Embedded{
     pub(crate) fn update(&mut self,rect:Viewport)->Result<bool>{
         if !rect.valid(){return Err("Zone RDP intégrée invalide.".into())}
         if !owns(self.parent,std::process::id()){return Err("Fenêtre principale fermée.".into())}
-        if !owns(self.child,self.pid)||unsafe{GetParent(self.child)!=self.parent}
-            ||(self.viewer==Viewer::Rdp&&!window_matches(self.child,self.viewer)){
+        if !owns(self.child,self.pid)||unsafe{GetParent(self.child)!=self.parent}{
             self.child=null_mut();self.last=None;
         }
         let mut attached=false;
@@ -123,11 +241,7 @@ impl Embedded{
         let mut bounds=RECT::default();
         if unsafe{GetClientRect(self.parent,&mut bounds)}==0{return Err(err(std::io::Error::last_os_error()))}
         let rect=rect.clip(bounds,unsafe{IsIconic(self.parent)!=0});
-        // mstsc can hide its own container during the transition from a
-        // login prompt to the desktop, even when the viewport did not move.
-        let restore=self.viewer==Viewer::Rdp && rect.visible && ready_for_embedding(self.child,self.viewer)
-            && unsafe{GetWindowLongPtrW(self.child,GWL_STYLE) & WS_VISIBLE as isize == 0};
-        if self.last!=Some(rect)||restore{
+        if self.last!=Some(rect){
             // Do not activate RDP on tab switch/dialog close. A click gives it focus.
             if rect.visible{
                 if unsafe{SetWindowPos(self.child,HWND_TOP,rect.x,rect.y,i32::from(rect.width),i32::from(rect.height),SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS|SWP_SHOWWINDOW)}==0{
@@ -231,45 +345,62 @@ mod tests{
             .args(["--ignored","--exact","rdp_embed::tests::mstsc_window_fixture"])
             .env("ORIGAMISHELL_RDP_FIXTURE","1").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         let guard=Guard{child,parent};
-        let mut viewport=Embedded::new(parent as usize,guard.child.id()).unwrap();
+        let mut viewport=RdpDesktop::new(parent as usize,guard.child.id()).unwrap();
         let mut rect=Viewport{x:30,y:20,width:350,height:240,visible:true};
         let started=Instant::now();
         while !viewport.update(rect).unwrap(){
             assert!(started.elapsed()<Duration::from_secs(10),"la fenêtre fixture mstsc n’a pas été détectée");
             pump();
         }
-        assert!(owns(viewport.child,guard.child.id()));
-        assert_eq!(unsafe{GetParent(viewport.child)},parent);
+        let hwnd=viewport.frame.as_ref().unwrap().hwnd;
+        assert!(owns(hwnd,guard.child.id()));
+        assert_eq!(unsafe{GetWindow(hwnd,GW_OWNER)},parent);
+        assert_eq!(unsafe{GetWindowLongPtrW(hwnd,GWL_STYLE)} & WS_CHILD as isize,0);
+        assert_eq!(unsafe{GetWindowLongPtrW(hwnd,GWL_EXSTYLE)} & WS_EX_TOPMOST as isize,0);
         let started=Instant::now();
         loop{
-            let mut size=RECT::default();unsafe{GetClientRect(viewport.child,&mut size);}
-            if unsafe{IsWindowVisible(viewport.child)}!=0&&size.right==350&&size.bottom==240{break}
+            let mut size=RECT::default();unsafe{GetClientRect(hwnd,&mut size);}
+            if unsafe{IsWindowVisible(hwnd)}!=0&&size.right==350&&size.bottom==240{break}
             assert!(started.elapsed()<Duration::from_secs(5),"le viewport initial ne s’est pas redimensionné");pump();
         }
         // Simulate mstsc hiding its container after the security warning.
-        unsafe{ShowWindowAsync(viewport.child,SW_HIDE);}
+        unsafe{ShowWindowAsync(hwnd,SW_HIDE);}
         let started=Instant::now();
-        while unsafe{IsWindowVisible(viewport.child)}!=0{
+        while unsafe{IsWindowVisible(hwnd)}!=0{
             assert!(started.elapsed()<Duration::from_secs(5),"fixture did not hide");pump();
         }
-        while unsafe{IsWindowVisible(viewport.child)}==0{
+        while unsafe{IsWindowVisible(hwnd)}==0{
             assert!(started.elapsed()<Duration::from_secs(5),"hidden mstsc did not recover at the same size");
             viewport.update(rect).unwrap();pump();
         }
         rect.visible=false;viewport.update(rect).unwrap();
         let started=Instant::now();
-        while unsafe{IsWindowVisible(viewport.child)}!=0{
+        while unsafe{IsWindowVisible(hwnd)}!=0{
             assert!(started.elapsed()<Duration::from_secs(5),"la fenêtre RDP intégrée reste visible après masquage");pump();viewport.update(rect).unwrap();
         }
         rect.visible=true;rect.width=280;rect.height=200;viewport.update(rect).unwrap();
         let started=Instant::now();
         loop{
             let mut size=RECT::default();
-            unsafe{GetClientRect(viewport.child,&mut size);}
-            if unsafe{IsWindowVisible(viewport.child)}!=0&&size.right==280&&size.bottom==200{break}
+            unsafe{GetClientRect(hwnd,&mut size);}
+            if unsafe{IsWindowVisible(hwnd)}!=0&&size.right==280&&size.bottom==200{break}
             assert!(started.elapsed()<Duration::from_secs(5),"le viewport ne s’est pas redimensionné");
             pump();
         }
+        unsafe {SetWindowPos(parent,null_mut(),70,50,640,480,SWP_NOZORDER|SWP_NOACTIVATE);}
+        let started=Instant::now();
+        loop{
+            viewport.update(rect).unwrap();pump();
+            let mut pos=RECT::default();unsafe{GetWindowRect(hwnd,&mut pos);}
+            if pos.left==100&&pos.top==70{break}
+            assert!(started.elapsed()<Duration::from_secs(5),"desktop did not follow parent");
+        }
+        let original=viewport.frame.as_ref().unwrap().style;
+        drop(viewport);pump();
+        assert!(owns(hwnd,guard.child.id()));
+        assert!(unsafe{GetWindow(hwnd,GW_OWNER)}.is_null());
+        assert_eq!(unsafe{GetWindowLongPtrW(hwnd,GWL_STYLE)}&WS_CAPTION as isize,original&WS_CAPTION as isize);
+        assert_ne!(unsafe{IsWindowVisible(hwnd)},0);
     }
 
 }

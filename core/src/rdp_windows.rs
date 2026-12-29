@@ -8,7 +8,7 @@ pub fn manual_password(password:String)->Zeroizing<String>{Zeroizing::new(passwo
 pub fn engine_info()->Option<String>{crate::platform::system32().join("mstsc.exe").is_file().then(||"Bureau à distance Windows · mstsc".into())}
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag="type",rename_all="lowercase")]
-pub enum RdpEvent{Exit{code:Option<i32>,diagnostic:Option<String>},Embedded,Waiting{message:String}}
+pub enum RdpEvent{Exit{code:Option<i32>,diagnostic:Option<String>},Embedded,Waiting{message:String},Separate{message:String}}
 struct Running{child:Mutex<Child>,viewport:Option<Mutex<Viewport>>}
 type Handle=Arc<Running>;
 #[derive(Default,Clone)]
@@ -86,32 +86,38 @@ impl RdpSessions{
         let children=self.children.clone();
         std::thread::spawn(move||{
             let _dir=dir;
-            let mut diagnostic=Some("Client Bureau à distance Windows fermé.".to_string());
+            let diagnostic=Some("Client Bureau à distance Windows fermé.".to_string());
+            let separate=|e:String|output(RdpEvent::Separate{message:format!("{e} La session continue dans la fenêtre Windows. Utilisez Alt+Tab pour la retrouver.")});
             let mut display=if embedded{
-                match crate::rdp_embed::Embedded::new(parent.unwrap_or_default(),pid){
+                match crate::rdp_embed::RdpDesktop::new(parent.unwrap_or_default(),pid){
                     Ok(e)=>Some(e),
-                    Err(e)=>{diagnostic=Some(e);if let Ok(mut c)=running.child.lock(){let _=c.kill();}None}
+                    Err(e)=>{separate(e);None}
                 }
             }else{None};
             let mut started=std::time::Instant::now();let mut warned=false;let mut attached=false;
             let code=loop{
                 let status=running.child.lock().ok().and_then(|mut c|c.try_wait().ok());
                 match status{Some(Some(s))=>break s.code(),None=>break None,_=>{}}
-                if let (Some(display),Some(viewport))=(&mut display,&running.viewport){
+                if let (Some(desktop),Some(viewport))=(&mut display,&running.viewport){
                     let rect=viewport.lock().ok().map(|r|*r);
                     if let Some(rect)=rect{
-                        match display.update(rect){
+                        match desktop.update(rect){
                             Ok(true)=>{attached=true;output(RdpEvent::Embedded)},
-                            Ok(false) if attached && !display.has_child()=>{
+                            Ok(false) if attached && !desktop.attached()=>{
                                 attached=false;warned=false;started=std::time::Instant::now();
                                 output(RdpEvent::Waiting{message:"Windows a fermé la fenêtre intégrée. En attente du nouveau bureau…".into()});
                             },
                             Ok(false)=>{},
-                            Err(e)=>{diagnostic=Some(e);if let Ok(mut c)=running.child.lock(){let _=c.kill();let _=c.wait();}break Some(1)}
+                            Err(e)=>{
+                                // Restore this same mstsc window. Never kill a working
+                                // connection or submit credentials again on layout errors.
+                                drop(display.take());
+                                separate(e);
+                            }
                         }
                     }
                 }
-                if embedded&&!attached&&!warned&&started.elapsed()>Duration::from_secs(15){
+                if display.is_some()&&!attached&&!warned&&started.elapsed()>Duration::from_secs(15){
                     warned=true;output(RdpEvent::Waiting{message:"Bureau toujours en attente. Vérifiez les invites Windows avec Alt+Tab ou essayez en fenêtre séparée.".into()});
                 }
                 std::thread::sleep(Duration::from_millis(100));

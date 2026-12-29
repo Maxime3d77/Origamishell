@@ -26,6 +26,7 @@ if(window.__TAURI_INTERNALS__ && getCurrentWindow().label.startsWith("editor-"))
 const $ = (s,p=document) => p.querySelector(s);
 const el = (tag, cls, txt) => {const e=document.createElement(tag); if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const paths = {
+  keyboard:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 9h1m2 0h1m2 0h1m2 0h1m2 0h1M5 12h1m2 0h1m2 0h1m2 0h1m2 0h1M8 15h8"/>',
   transfer:'<path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4"/>',
   monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/>',
   terminal:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
@@ -444,21 +445,35 @@ function refreshRdpFeatures(chips,options){
 function rdpViewport(tab,visible){
   const r=tab.rdpBody.getBoundingClientRect(),scale=window.devicePixelRatio||1;
   if(r.width>=10&&r.height>=10)tab.lastRect={x:Math.max(0,Math.round((r.left+4)*scale)),y:Math.max(0,Math.round((r.top+4)*scale)),width:Math.max(1,Math.min(8192,Math.round((r.width-8)*scale))),height:Math.max(1,Math.min(8192,Math.round((r.height-8)*scale)))};
-  return {...(tab.lastRect||{x:0,y:0,width:640,height:480}),visible:!!visible&&r.width>=10&&r.height>=10};
+  const rect={...(tab.lastRect||{x:0,y:0,width:640,height:480}),visible:!!visible&&r.width>=10&&r.height>=10};
+  if(!isWindows&&tab.mode==='rdp'){
+    const editing=document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"],.xterm');
+    rect.active=rect.visible&&tab.id===active&&!editing;
+    rect.keyboard=rect.active&&!!tab.requestKeyboard;
+  }
+  return rect;
 }
 function paneVisible(tab){
   return !tab.panel.hidden&&!document.querySelector('dialog[open],.tab-context-menu:not([hidden])')&&!document.hidden;
 }
-async function syncRdpViewports(){
+async function syncRdpViewports(onlyTab=null){
   if(!isDesktop)return;
   for(const tab of tabs.values()){
+    if(onlyTab&&onlyTab!==tab)continue;
     if(!['rdp','vnc'].includes(tab.mode)||!tab.embeddedRunning||!tab.runId||tab.viewportBusy)continue;
     const active=()=>tab.state==='running'||(tab.mode==='rdp'&&tab.state==='connecting'&&tab.embeddedRunning);
     const run=tab.runId,rect=rdpViewport(tab,active()&&paneVisible(tab));
+    if(rect.keyboard)tab.requestKeyboard=false;
     tab.viewportBusy=true;try{await invoke(tab.mode==='vnc'?'vnc_viewport':'rdp_viewport',{id:run,rect});}catch(e){if(tab.runId===run&&active()){tab.embeddedRunning=false;tab.state='error';tab.status.textContent='Affichage '+tab.mode.toUpperCase()+' intégré indisponible : '+e+' · Réessayez en fenêtre séparée.';try{await invoke(tab.mode==='vnc'?'vnc_close':'rdp_close',{id:run});}catch{}renderTabs();renderStatus();}}finally{tab.viewportBusy=false;}
   }
 }
 setInterval(syncRdpViewports,250);
+// Sample clicks only in the active FreeRDP pane. The backend checks the
+// X11 window, foreground application and PID before giving it the keyboard.
+if(isDesktop&&!isWindows)setInterval(()=>{
+  const tab=activeTab();
+  if(tab?.mode==='rdp'&&tab.embeddedRunning&&paneVisible(tab))syncRdpViewports(tab);
+},50);
 const modalWatch=new MutationObserver(()=>syncRdpViewports());modalWatch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
 async function switchRdpView(tab){
   const mode=tab.host.rdp?.view_mode==='embedded'?'separate':'embedded';
@@ -481,13 +496,22 @@ function createRdpTab(host){
   const engineLabel=el('small','rdp-engine-info','');
   const controls=el('div','rdp-controls');
   const tab={id,mode:'rdp',host:structuredClone(host),label,panel,state:'connecting',runId:null,status,term:null,chips,rdpHeading:left,engineLabel,rdpBody:body,detail,embeddedRunning:false,viewportBusy:false};
-  controls.append(button('refresh','Reconnecter',()=>restart(tab),'primary-btn with-text'),button('lock','Mot de passe manuel',()=>restart(tab,true),'secondary-btn with-text'),button('edit','Modifier le profil',()=>openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host),'secondary-btn with-text'),button('x','Fermer',()=>closeTab(id),'secondary-btn with-text'));
+  controls.append(button('refresh','Reconnecter',()=>restart(tab),'primary-btn with-text'),button('lock','Mot de passe manuel',()=>restart(tab,true,isWindows&&tab.host.rdp?.view_mode==='separate'),'secondary-btn with-text'),button('edit','Modifier le profil',()=>openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host),'secondary-btn with-text'),button('x','Fermer',()=>closeTab(id),'secondary-btn with-text'));
   if(isWindows){
     tab.trySeparate=button('split','Essayer en fenêtre séparée',()=>{
       if(tab.embeddedRunning&&!confirm('Fermer la tentative en cours et relancer Windows en fenêtre séparée pour cette fois ? Le profil restera inchangé.'))return;
       restart(tab,tab.manualAuth,true);
     },'secondary-btn with-text');
     controls.prepend(tab.trySeparate);
+  }else if(isDesktop){
+    tab.keyboardButton=button('keyboard','Reprendre le clavier RDP',()=>{
+      if(!tab.embeddedRunning||!paneVisible(tab))return;
+      tab.keyboardButton.focus();
+      tab.requestKeyboard=true;
+      if(tab.id===secondary){secondary=active;active=tab.id;showPanels();}
+      else syncRdpViewports(tab);
+    });
+    actions.append(tab.keyboardButton);
   }
   const viewButton=button('split','Basculer fenêtre / onglet',()=>switchRdpView(tab));tab.viewButton=viewButton;actions.append(button('shield','Ctrl + Alt + Suppr (distant)',()=>sendRdpShortcut(tab,'ctrl-alt-end')),button('activity','Gestionnaire des tâches',()=>sendRdpShortcut(tab,'ctrl-shift-esc')),button('layers','Fenêtre distante suivante',()=>sendRdpShortcut(tab,'ctrl-alt-tab')),button('monitor','Basculer plein écran',()=>sendRdpShortcut(tab,'ctrl-alt-break')),viewButton,button('edit','Configurer le copier-coller',()=>{openHost(config.hosts.find(h=>h.id===tab.host.id)||tab.host);$('#rdp-clipboard-section').open=true;$('#rdp-clipboard').focus();$('#rdp-clipboard-section').scrollIntoView({block:'center'});}),button('refresh','Reconnecter',()=>restart(tab)),button('x','Fermer la session',()=>closeTab(id)));
   card.append(visual,title,status,chips,detail,engineLabel,controls);body.append(card);panel.append(head,body);panelContainer.append(panel);tabs.set(id,tab);return tab;
@@ -500,6 +524,8 @@ async function startRdp(tab,manual=false){
   const opts={...defaultRdp(),...host.rdp};
   if(opts.resolution_mode!=='custom'){const screenMode=opts.resolution_mode==='screen';const scale=window.devicePixelRatio||1;opts.width=Math.max(640,Math.min(8192,Math.round((screenMode?screen.availWidth:window.innerWidth)*scale)));opts.height=Math.max(480,Math.min(8192,Math.round((screenMode?screen.availHeight:window.innerHeight)*scale)));}
   const embedded=opts.view_mode==='embedded';
+  tab.requestKeyboard=false;
+  if(tab.keyboardButton)tab.keyboardButton.hidden=!embedded;
   if(tab.trySeparate){
     tab.trySeparate.hidden=!embedded;
     tab.trySeparate.disabled=true;
@@ -528,7 +554,7 @@ async function startRdp(tab,manual=false){
     if(!await auth)throw Error('Authentification annulée.');
     if(!valid())return;
     const output=new Channel();
-    let displayed=false;
+    let displayed=false,separateFallback=false;
     output.onmessage=event=>{
       if(!valid()||tab.restarting||tab.state==='error'||tab.state==='closed')return;
       if(event.type==='embedded'){
@@ -537,11 +563,19 @@ async function startRdp(tab,manual=false){
         syncRdpViewports();
       }else if(event.type==='waiting'){
         tab.state='connecting';tab.status.textContent=event.message;
+      }else if(event.type==='separate'){
+        separateFallback=true;
+        tab.embeddedRunning=false;tab.state='running';
+        tab.host.rdp={...opts,view_mode:'separate'};
+        tab.status.textContent=event.message;
+        tab.detail.textContent='Fenêtre Windows séparée pour cette session. Le mode enregistré reste inchangé.';
+        tab.viewButton.title='Intégrer à l’onglet';
+        if(tab.trySeparate)tab.trySeparate.hidden=true;
       }else if(event.type==='exit'){
         tab.embeddedRunning=false;
         tab.state=event.code===0?'closed':'error';
         if(event.code===0){
-          tab.status.textContent=isWindows&&embedded&&!displayed
+          tab.status.textContent=isWindows&&embedded&&!displayed&&!separateFallback
             ?'Windows a fermé le client avant l’affichage du bureau. Essayez en fenêtre séparée pour voir les invites de connexion.'
             :'Session terminée.';
         }else{
