@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.14-alpha
+- Administration HTTPS : exception de certificat non reconnu par empreinte SHA-256 de la feuille, enregistrée par profil après confirmation explicite ; vide = vérification native stricte. Affichage du refus dans la barre locale et copie de l’empreinte présentée. Une empreinte nouvelle ou un changement d’origine exige une nouvelle confirmation.
+- Traitement de l’erreur TLS dans WebKitGTK et WebView2 avant la première navigation, comparaison de l’origine et du certificat exacts. Contextes privés isolés (WebKitGTK éphémère, répertoire temporaire propre à chaque session Windows). Aucun changement du magasin système ni désactivation globale de TLS.
+- Les exceptions natives sont limitées au certificat et à l’hôte dans la session ; la navigation principale reste limitée à l’origine. Les certificats approuvés par le moteur restent traités normalement (pas d’épinglage universel). Pas d’exception transmise au navigateur externe ou d’identifiants du coffre. Compilation CI et recette sur les deux plateformes requises.
+
 ## 0.8.13-alpha
 - Profil HTTPS : option expérimentale « Afficher dans l’onglet » (WebView native enfant), avec redimensionnement, écran partagé et masquage lors des menus/dialogues/changements d’onglet. Les profils existants conservent leur fenêtre dédiée par défaut.
 - Barre locale d’origine HTTPS et état, focus, reconnexion, mode séparé de secours pour une seule tentative sans modifier le profil.

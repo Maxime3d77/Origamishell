@@ -2,6 +2,8 @@
 //! are shared by the desktop webview and system-browser fallback.
 use crate::{Host,Result};
 use reqwest::Url;
+use base64::{engine::general_purpose::STANDARD,Engine};
+use sha2::{Digest,Sha256};
 
 pub fn https_target(address:&str,port:u16,path:&str)->Result<Url>{
     if port==0||address.is_empty()||address.len()>253||address.starts_with('-')||
@@ -34,6 +36,30 @@ pub fn target(host:&Host)->Result<Url>{
 pub fn allows_navigation(initial:&Url,next:&Url)->bool{
     next.scheme()=="https"&&next.username().is_empty()&&next.password().is_none()&&initial.origin()==next.origin()
 }
+/// Canonical representation stored in the profile. Empty means strict TLS.
+pub fn valid_certificate_sha256(pin:&str)->bool{
+    pin.len()==64&&pin.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))
+}
+
+/// Hash only the leaf DER provided by the native TLS engine, never an
+/// arbitrary response, a certificate chain, or user-supplied page content.
+pub fn certificate_sha256_from_pem(pem:&str)->Option<String>{
+    if pem.len()>262_144{return None}
+    let body=pem.trim().strip_prefix("-----BEGIN CERTIFICATE-----")?
+        .strip_suffix("-----END CERTIFICATE-----")?;
+    let encoded:String=body.chars().filter(|c|!c.is_ascii_whitespace()).collect();
+    let der=STANDARD.decode(encoded).ok()?;
+    if der.is_empty(){return None}
+    Some(format!("{:x}",Sha256::digest(der)))
+}
+
+/// Permit an exception for an invalid native certificate only after the
+/// operator saved the exact fingerprint and the failing URI matches the
+/// configured HTTPS origin. A valid PKI certificate needs no exception.
+pub fn certificate_exception_matches(initial:&Url,request:&Url,pin:&str,observed:&str)->bool{
+    allows_navigation(initial,request)&&valid_certificate_sha256(pin)&&pin==observed
+}
+
 /// Physical bounds relative to the main window client. Coordinates from the
 /// trusted UI are clamped to the native client size; hidden/empty panes never
 /// leave a live browser overlay on local controls.
@@ -101,6 +127,31 @@ mod tests{
         h.web_embedded=true;assert!(h.validate().is_ok());
         let encoded=serde_json::to_value(&h).unwrap();assert_eq!(encoded["web_embedded"],true);
         h.protocol="ssh".into();h.username="root".into();assert!(h.validate().is_err());
+    }
+    #[test]fn certificate_exception_is_exact_and_origin_bound(){
+        let origin=https_target("ilo.example.org",8443,"/login").unwrap();
+        let same=Url::parse("https://ilo.example.org:8443/other").unwrap();
+        let pem="-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----";
+        let hash=certificate_sha256_from_pem(pem).unwrap();
+        assert_eq!(hash,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert!(certificate_exception_matches(&origin,&same,&hash,&hash));
+        assert!(!certificate_exception_matches(&origin,&same,"",&hash));
+        assert!(!certificate_exception_matches(&origin,&same,&"0".repeat(64),&hash));
+        for uri in ["http://ilo.example.org:8443/","https://ilo.example.org/","https://other.example.org:8443/","https://user@ilo.example.org:8443/"]{
+            assert!(!certificate_exception_matches(&origin,&Url::parse(uri).unwrap(),&hash,&hash));
+        }
+        for invalid in ["", "not pem", "-----BEGIN CERTIFICATE-----\n???\n-----END CERTIFICATE-----"]{
+            assert!(certificate_sha256_from_pem(invalid).is_none());
+        }
+        assert!(certificate_sha256_from_pem(&format!("{pem}\n{pem}")).is_none());
+    }
+    #[test]fn certificate_exception_defaults_to_strict_and_is_https_only(){
+        let mut h:Host=serde_json::from_value(serde_json::json!({"id":"web","name":"iLO","address":"ilo.example.org","username":"","port":443,"protocol":"web"})).unwrap();
+        assert!(h.web_certificate_sha256.is_empty());
+        assert!(serde_json::to_value(&h).unwrap().get("web_certificate_sha256").is_none());
+        h.web_certificate_sha256="a".repeat(64);assert!(h.validate().is_ok());
+        h.web_certificate_sha256="A".repeat(64);assert!(h.validate().is_err());
+        h.web_certificate_sha256="a".repeat(64);h.protocol="ssh".into();h.username="root".into();assert!(h.validate().is_err());
     }
     #[test]fn no_web_ipc(){
         assert!(!trusted_app_label("admin-web-123"));assert!(trusted_app_label("main"));assert!(trusted_app_label("editor-123"));

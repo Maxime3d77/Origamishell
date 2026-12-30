@@ -4,10 +4,12 @@ use origamishell_core::{web_target,Host};
 use tauri::{ipc::Channel,Manager,WebviewUrl,Webview,WebviewBuilder,WebviewWindowBuilder,AppHandle,PhysicalPosition,PhysicalSize,Rect};
 use tauri::webview::{NewWindowResponse,PermissionResponse};
 use serde::Serialize;
+use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+mod tls;
 
 #[derive(Clone,Serialize)]
 #[serde(tag="type",rename_all="snake_case")]
-pub enum WebEvent{Closed,NavigationBlocked}
+pub enum WebEvent{Closed,NavigationBlocked,Certificate{sha256:String,accepted:bool}}
 
 fn main_only(view:&Webview)->Result<(),String>{
     // Check the webview label, never its parent window label: an untrusted
@@ -23,42 +25,67 @@ pub async fn web_open(window:Webview,app:AppHandle,id:String,host:Host,output:Ch
     if app.get_webview(&label).is_some(){return Err("Cette vue existe déjà.".into())}
     let origin=url.clone();
     let nav_output=output.clone();
+    // Start with an inert blank document and no network traffic. It is allowed
+    // only during bootstrap; install native TLS handling before the real URL.
+    let boot=Arc::new(AtomicBool::new(true));
+    let nav_boot=boot.clone();
+    let blank=tauri::Url::parse("about:blank").map_err(|e|e.to_string())?;
     let navigate=move |next:&tauri::Url|{
-        let allowed=web_target::allows_navigation(&origin,next);
+        let allowed=(nav_boot.load(Ordering::Acquire)&&next.as_str()=="about:blank")||
+            web_target::allows_navigation(&origin,next);
         if !allowed{let _=nav_output.send(WebEvent::NavigationBlocked);}
         allowed
     };
-    if host.web_embedded {
+    let profile=tls::SessionProfile::new()?;
+    let browser:Webview=if host.web_embedded {
         // Start with a single-pixel child, no automatic focus, then hide it.
         // Only a subsequent trusted viewport command can reveal the content.
         let parent=window.window();
-        let builder:WebviewBuilder<tauri::Wry>=WebviewBuilder::new(&label,WebviewUrl::External(url))
+        let builder:WebviewBuilder<tauri::Wry>=WebviewBuilder::new(&label,WebviewUrl::External(blank))
             .incognito(true).focused(false).devtools(false).disable_drag_drop_handler().general_autofill_enabled(false)
             .on_navigation(navigate)
             .on_new_window(|_,_|NewWindowResponse::Deny)
             .on_download(|_,_|false)
             .on_permission_request(|_,_|PermissionResponse::Deny);
+        #[cfg(windows)]
+        let builder=builder.data_directory(profile.directory());
         let browser=parent.add_child(builder,PhysicalPosition::new(0i32,0i32),PhysicalSize::new(1u32,1u32))
             .map_err(|e|format!("Navigateur en onglet indisponible : {e}"))?;
         if let Err(e)=browser.hide(){let _=browser.close();return Err(format!("Impossible de masquer la vue : {e}"))}
-        if app.get_webview("main").is_none(){let _=browser.close();return Err("Fenêtre principale fermée.".into())}
+        browser
     }else{
-        let browser=WebviewWindowBuilder::new(&app,&label,WebviewUrl::External(url.clone()))
+        let builder=WebviewWindowBuilder::new(&app,&label,WebviewUrl::External(blank))
             .title(format!("OrigamiShell · {}",url.origin().ascii_serialization()))
-            .inner_size(1180.0,780.0).min_inner_size(640.0,480.0).center()
+            .inner_size(1180.0,780.0).min_inner_size(640.0,480.0).center().visible(false)
             .incognito(true).devtools(false).disable_drag_drop_handler().general_autofill_enabled(false)
             .on_navigation(navigate)
             .on_new_window(|_,_|NewWindowResponse::Deny)
             .on_download(|_,_|false)
-            .on_permission_request(|_,_|PermissionResponse::Deny)
-            .build().map_err(|e|format!("Navigateur natif indisponible : {e}"))?;
+            .on_permission_request(|_,_|PermissionResponse::Deny);
+        #[cfg(windows)]
+        let builder=builder.data_directory(profile.directory());
+        let browser=builder.build().map_err(|e|format!("Navigateur natif indisponible : {e}"))?;
+        let close_output=output.clone();
         browser.on_window_event(move |event|{
-            if matches!(event,tauri::WindowEvent::Destroyed){let _=output.send(WebEvent::Closed);}
+            if matches!(event,tauri::WindowEvent::Destroyed){let _=close_output.send(WebEvent::Closed);}
         });
-        if app.get_webview("main").is_none(){let _=browser.close();return Err("Fenêtre principale fermée.".into())}
+        browser.as_ref().clone()
+    };
+    let prepared=tls::prepare(&browser,url.clone(),host.web_certificate_sha256,output,profile).await;
+    if let Err(e)=prepared{close_browser(&browser);return Err(e)}
+    if app.get_webview("main").is_none(){close_browser(&browser);return Err("Fenêtre principale fermée.".into())}
+    boot.store(false,Ordering::Release);
+    if let Err(e)=browser.navigate(url){close_browser(&browser);return Err(e.to_string())}
+    if !host.web_embedded{
+        if let Err(e)=browser.window().show(){close_browser(&browser);return Err(e.to_string())}
     }
     Ok(())
 }
+fn close_browser(browser:&Webview){
+    if browser.window().label()=="main"{let _=browser.hide();let _=browser.close();}
+    else{let _=browser.window().close();}
+}
+
 #[tauri::command]
 pub fn web_viewport(window:Webview,app:AppHandle,id:String,rect:web_target::Viewport)->Result<(),String>{
     main_only(&window)?;

@@ -56,3 +56,29 @@ test('browser is hidden for dialogs, menus, hidden tabs, drag or teardown',()=>{
   }
   assert.equal(webPaneVisible({running:false}),false);
 });
+
+import {normalizeCertificateSha256,validCertificateSha256,certificateExceptionNeedsConfirmation} from '../src/web-profile.js';
+test('HTTPS exception uses canonical exact SHA-256, strict by default',()=>{
+  const pin='ab'.repeat(32);
+  assert.equal(normalizeCertificateSha256(''), '');
+  assert.equal(normalizeCertificateSha256('AB'.repeat(32)),pin);
+  assert.equal(normalizeCertificateSha256(Array(32).fill('AB').join(':')),pin);
+  assert.equal(validCertificateSha256(pin),true);
+  for(const wrong of ['*','ab','ab:'.repeat(32),'AB'.repeat(32),'z'.repeat(64),null]){
+    assert.equal(validCertificateSha256(wrong),false);
+    assert.ok(validateHost({...host,web_certificate_sha256:wrong}));
+  }
+  assert.equal(validateHost({...host,web_certificate_sha256:pin}),'');
+  assert.ok(validateHost({...host,protocol:'ssh',username:'root',web_certificate_sha256:pin}));
+  assert.throws(()=>normalizeCertificateSha256('SHA256:'+pin));
+  assert.throws(()=>webProfileConnectable({...host,web_certificate_sha256:'*'}));
+});
+test('new or changed HTTPS certificate exception requires explicit confirmation',()=>{
+  const saved={...host,web_certificate_sha256:'ab'.repeat(32)};
+  assert.equal(certificateExceptionNeedsConfirmation(host,saved),true);
+  assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,web_path:'/console'}),false);
+  assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,address:'other.example.org'}),true);
+  assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,port:8443}),true);
+  assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,web_certificate_sha256:'cd'.repeat(32)}),true);
+  assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,web_certificate_sha256:''}),false);
+});
