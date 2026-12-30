@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.11-alpha
+- SCP : glisser-déposer natif depuis l’explorateur Linux/Windows vers la file du panneau distant, sans lancer un transfert avant confirmation.
+- Navigation SCP isolée par session SSH authentifiée : les anciennes sélections, réponses tardives et destinations non confirmées sont refusées. Une reconnexion exige la réouverture du dialogue.
+- Les dossiers distants vides sont utilisables ; progression des dossiers et fichiers vides corrigée, sens des transferts et connexion affichés dans la file/confirmation.
+- Documentation actualisée pour le SCP récursif et les clients Windows embarqués.
+
 ## 0.8.10-alpha
 - Sous Linux X11 et XWayland, OrigamiShell attend que FreeRDP affiche le bureau avant de lui donner le clavier. Le bouton « Reprendre le clavier RDP » permet de récupérer la saisie dans l’onglet actif sans se reconnecter.
 - Sous Windows, le client RDP conserve sa fenêtre native et suit la position de l’onglet. Si Windows refuse le positionnement, OrigamiShell conserve la session en fenêtre séparée.
