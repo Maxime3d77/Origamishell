@@ -14,6 +14,7 @@ fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 fn default_protocol() -> String { "ssh".into() }
 fn default_quantum_policy()->String{"prefer".into()}
 pub mod quantum;
+pub mod web_target;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Host {
@@ -31,6 +32,7 @@ pub struct Host {
     #[serde(default = "default_protocol")] pub protocol: String,
     #[serde(default)] pub rdp: rdp::RdpOptions,
     #[serde(default,skip_serializing_if="vnc::Options::is_default")] pub vnc: vnc::Options,
+    #[serde(default,skip_serializing_if="String::is_empty")] pub web_path: String,
     #[serde(default)] pub icon: String,
     #[serde(default)] pub tmux: bool,
     #[serde(default="default_quantum_policy")] pub quantum_policy:String,
@@ -43,8 +45,11 @@ impl Host {
             return Err("Hôte invalide (DNS, IPv4 ou IPv6 attendu)".into());
         }
         if !quantum::valid_policy(&self.quantum_policy){return Err("Politique post-quantique invalide".into())}
-        if !matches!(self.protocol.as_str(), "ssh" | "rdp" | "vnc") { return Err("Protocole invalide".into()); }
-        if self.protocol=="vnc" {
+        if !matches!(self.protocol.as_str(), "ssh" | "rdp" | "vnc" | "web") { return Err("Protocole invalide".into()); }
+        if self.protocol=="web" {
+            if !self.username.is_empty()||!self.identity.is_empty()||!self.credential_id.is_empty()||self.tmux{return Err("Web : saisie des identifiants dans le navigateur uniquement.".into())}
+            web_target::https_target(&self.address,self.port,&self.web_path)?;
+        } else if self.protocol=="vnc" {
             if !self.username.is_empty()||!self.identity.is_empty()||!self.credential_id.is_empty()||self.tmux{return Err("VNC : authentification dans TigerVNC uniquement".into())}
         } else if self.protocol == "rdp" {
             if self.username.is_empty() || self.username.len() > 100 || self.username.starts_with('-') || self.username.chars().any(|c| c.is_control() || c == '/') || !self.identity.is_empty() {
@@ -353,7 +358,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
     }
     #[test] fn tmux_name_is_stable_and_shell_safe() {
         let cmd=tmux_command("host'; rm -rf /");
