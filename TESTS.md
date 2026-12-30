@@ -1,5 +1,13 @@
 # Vérifications de l'alpha
 
+## Recette 0.8.11-alpha
+- SCP : ouvrir deux sessions SSH de recette, parcourir un dossier sur A, sélectionner un fichier, fermer le dialogue, ouvrir sur B ; provoquer un échec de navigation et vérifier qu'aucune sélection de A ne subsiste. Aucun ajout à la file depuis un panneau non confirmé.
+- Retarder une réponse de listage ou changer rapidement de dossier : une réponse ancienne ne remplace jamais le dernier dossier demandé. Modifier le chemin sans cliquer sur Ouvrir : les sélections et actions de destination sont neutralisées.
+- Ouvrir un dossier distant vide et y créer un dossier, y ajouter des fichiers ou dossiers sélectionnés localement.
+- Depuis Explorer Windows et un gestionnaire Linux, déposer des fichiers/dossiers dans le panneau SCP distant : vérifier le chemin et la connexion dans la file, absence de transfert avant confirmation, refus des doublons en attente, vérification SHA-256 après exécution. Déposer pendant un listage, puis changer de dossier pendant la validation : aucun ajout obsolète.
+- Interrompre la session SSH puis attendre sa reconnexion automatique : la file existante ne bascule pas sur la nouvelle connexion. Fermer puis rouvrir le dialogue. Tester l'annulation, la reprise manuelle des échecs et les transferts de dossiers vides, sans écrasement.
+- Les tests JavaScript de `scp-workspace` couvrent isolation, invalidation, listage vide, chemins et construction de file ; ils ne remplacent pas cette recette desktop et réseau.
+
 ## Recette 0.8.10-alpha
 
 - **Linux X11 ou XWayland.** Lancer une session lente avec FreeRDP et attendre que le bureau apparaisse. Dans un éditeur distant de test, saisir des lettres, des chiffres et des caractères accentués. Vérifier la saisie après un changement d’onglet et une réduction de la fenêtre. Tester « Reprendre le clavier RDP » sans reconnexion.

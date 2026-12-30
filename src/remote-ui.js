@@ -1,5 +1,6 @@
 import {invoke,Channel} from '@tauri-apps/api/core';
 import {open as pickFile,save as pickSave} from '@tauri-apps/plugin-dialog';
+import {createScpWorkspace,beginScpBrowse,scpBrowseIsCurrent,completeScpBrowse,assertScpSession,scpSelectionJobs,scpUploadJobs,parseScpListing} from './scp-workspace.js';
 const el=(name,cls,txt)=>{const e=document.createElement(name);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e};
 const fmt=v=>{if(v==null)return '—';const units=['o','Kio','Mio','Gio','Tio'];let i=0;while(v>=1024&&i<units.length-1){v/=1024;i++;}return (i?v.toFixed(1):Math.round(v))+' '+units[i]};
 const join=(p,n)=>p==='/'?'/'+n:p.replace(/\/$/,'')+'/'+n;
@@ -258,9 +259,11 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     }catch(e){notify(String(e),true);}
   }
   function desktopDropTarget(element){
+    if(scp.open&&!queueRunning&&scpPath('remote')&&element&&sq('scp-browser').contains(element))return sq('scp-browser');
     return file.open&&element&&panel('remote').contains(element)?panel('remote'):null;
   }
   async function dropDesktopFiles(paths,tab=null,remotePath=null){
+    if(!tab&&scp.open)return dropScpFiles(paths);
     if(working||!paths.length)return;
     try{
       if(tab){
@@ -279,161 +282,251 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     <div class="scp-options"><label>Sens du transfert<select id="scp-direction"><option value="upload">Envoyer vers le serveur</option><option value="download">Télécharger depuis le serveur</option></select></label>
     <label>Type de source<select id="scp-kind"><option value="file">Fichier</option><option value="directory">Dossier</option></select></label></div><label>Source / destination locale<div class="cloud-path"><input id="scp-local" readonly placeholder="Choisir un fichier"><button id="scp-pick" class="secondary-btn">Parcourir…</button></div></label>
     <label>Chemin distant<div class="cloud-path"><input id="scp-remote" placeholder="/var/tmp/fichier.txt" maxlength="8192"><button id="scp-browse" class="secondary-btn">Parcourir…</button></div></label><div class="scp-dual-pane" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><section id="scp-local-browser"><strong>Ordinateur local</strong><div class="cloud-path"><button id="scp-local-up" class="secondary-btn">↑</button><input id="scp-local-dir" value="~" aria-label="Dossier local"><button id="scp-local-go" class="secondary-btn">Ouvrir</button></div><div id="scp-local-entries" style="height:240px;overflow:auto"></div><div class="scp-pane-actions"><button id="scp-local-use" class="secondary-btn">Choisir ce dossier</button><button id="scp-refresh-local" class="secondary-btn">↻ Actualiser</button></div></section><section id="scp-browser"><strong>Serveur distant</strong><div class="cloud-path"><button id="scp-up" class="secondary-btn">↑ Parent</button><input id="scp-dir" value="/" aria-label="Dossier distant"><button id="scp-go" class="secondary-btn">Ouvrir</button></div><div id="scp-entries" style="max-height:240px;overflow:auto"></div><div class="scp-pane-actions"><button id="scp-use-dir" class="secondary-btn">Choisir ce dossier</button><button id="scp-refresh-remote" class="secondary-btn">↻ Actualiser</button></div></section></div>
-    <small>Fichiers et dossiers dans les deux sens, sans écrasement. Serveur POSIX avec OpenSSH scp et, pour l'envoi, mktemp et ln -T. Les mêmes règles SSH et de vérification d'hôte s'appliquent.</small>
+    <small>Fichiers et dossiers dans les deux sens, sans écrasement. Serveur POSIX avec OpenSSH scp et, pour l'envoi, mktemp et ln -T. Déposez des fichiers ou dossiers de votre explorateur dans le panneau distant pour les ajouter à la file sans lancer le transfert. Les mêmes règles SSH et de vérification d'hôte s'appliquent.</small>
     <div class="cloud-actions"><button id="scp-start" class="primary-btn">Transférer</button><button id="scp-cancel" class="secondary-btn" disabled>Annuler</button></div>
     <div class="cloud-actions"><button id="scp-add-local">Ajouter sélection locale →</button><button id="scp-add-remote">← Ajouter sélection distante</button><button id="scp-mkdir-local">Nouveau dossier local</button><button id="scp-mkdir-remote">Nouveau dossier distant</button></div><div class="cloud-actions"><button id="scp-run-queue">Exécuter la file</button><button id="scp-retry-queue">Réessayer les échecs</button><button id="scp-clear-queue">Vider la file</button></div><strong class="scp-queue-title">File de transferts</strong><div id="scp-queue" style="max-height:160px;overflow:auto"></div><progress id="scp-progress" max="100" value="0"></progress><p id="scp-status" role="status"></p>
     <p id="scp-error" class="form-error" role="alert"></p></div>`);
   const sq=id=>scp.querySelector('#'+id);
-  let scpRun=null,scpTab=null;
+  let scpRun=null,scpTab=null,scpWorkspace=null;
+  let queueRunning=false,queueStop=false,queue=[],dragSide=null;
+  const scpPath=side=>scpWorkspace?.panes[side].path;
+  const scpSession=()=>{
+    if(!scpTab||scpTab.closing||scpTab.restarting||!allTabs().includes(scpTab))
+      throw Error('La session SSH est fermée ou en cours de reconnexion. Fermez puis rouvrez le transfert SCP.');
+    return assertScpSession(scpWorkspace,sessionFor(scpTab));
+  };
+  const scpCurrent=workspace=>scp.open&&workspace!==null&&scpWorkspace===workspace;
+  const browseCurrent=(workspace,side,generation)=>scpCurrent(workspace)&&scpBrowseIsCurrent(workspace,side,generation);
+  function updateScpControls(){
+    const ready=!!scpPath('local')&&!!scpPath('remote');
+    sq('scp-add-local').disabled=queueRunning||!ready||!scpWorkspace?.panes.local.selected.size;
+    sq('scp-add-remote').disabled=queueRunning||!ready||!scpWorkspace?.panes.remote.selected.size;
+    for(const [side,prefix] of [['local','scp-local'],['remote','scp']]){
+      sq(prefix+'-up').disabled=queueRunning||!scpPath(side);
+      sq(side==='local'?'scp-local-use':'scp-use-dir').disabled=queueRunning||!scpPath(side);
+      sq('scp-mkdir-'+side).disabled=queueRunning||!scpPath(side);
+    }
+    sq('scp-run-queue').disabled=queueRunning||!queue.some(j=>j.status==='En attente');
+    sq('scp-retry-queue').disabled=queueRunning||!queue.some(j=>['Échec','Annulé'].includes(j.status));
+    sq('scp-clear-queue').disabled=queueRunning||!queue.length;
+  }
   function scpBusy(b){
-    for(const id of ['scp-direction','scp-kind','scp-pick','scp-remote','scp-browse','scp-local-up','scp-local-go','scp-local-dir','scp-local-use','scp-up','scp-go','scp-dir','scp-use-dir','scp-start','scp-add-local','scp-add-remote','scp-run-queue','scp-retry-queue','scp-clear-queue','scp-mkdir-local','scp-mkdir-remote','scp-refresh-local','scp-refresh-remote'])sq(id).disabled=b;
+    for(const id of ['scp-direction','scp-kind','scp-pick','scp-remote','scp-browse','scp-local-go','scp-local-dir','scp-go','scp-dir','scp-start','scp-refresh-local','scp-refresh-remote'])sq(id).disabled=b;
+    scp.querySelectorAll('.scp-entry button,.scp-entry input').forEach(e=>e.disabled=b);
     sq('scp-cancel').disabled=!b;scp.querySelector('.dialog-head button').disabled=b;
+    updateScpControls();
   }
   scp.addEventListener('cancel',e=>{if(queueRunning)e.preventDefault();});
+  scp.addEventListener('close',()=>{if(!scp.open){scpWorkspace=null;scpTab=null;dragSide=null;}});
   sq('scp-kind').onchange=()=>{sq('scp-local').value='';};
   sq('scp-direction').onchange=()=>{sq('scp-kind').value='file';sq('scp-local').value='';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;};
   sq('scp-pick').onclick=async()=>{
+    const workspace=scpWorkspace;
     try{
-      const direction=sq('scp-direction').value;
-      const name=sq('scp-remote').value.split('/').filter(Boolean).at(-1);
-      const path=direction==='upload'?await pickFile({directory:sq('scp-kind').value==='directory',multiple:false,title:'Source à envoyer en SCP'}):sq('scp-kind').value==='directory'?await pickFile({directory:true,multiple:false,title:'Dossier parent de destination'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
-      if(typeof path==='string'&&scp.open&&!queueRunning)sq('scp-local').value=direction==='download'&&sq('scp-kind').value==='directory'&&name?join(path,name):path;
-    }catch(e){sq('scp-error').textContent=String(e);}
+      scpSession();
+      const direction=sq('scp-direction').value,kind=sq('scp-kind').value,remote=sq('scp-remote').value;
+      const name=remote.split('/').filter(Boolean).at(-1);
+      const path=direction==='upload'?await pickFile({directory:kind==='directory',multiple:false,title:'Source à envoyer en SCP'}):kind==='directory'?await pickFile({directory:true,multiple:false,title:'Dossier parent de destination'}):await pickSave({title:'Enregistrer le fichier SCP',...(name?{defaultPath:name}:{})});
+      if(typeof path==='string'&&scpCurrent(workspace)&&!queueRunning&&direction===sq('scp-direction').value&&kind===sq('scp-kind').value&&remote===sq('scp-remote').value){
+        scpSession();sq('scp-local').value=direction==='download'&&kind==='directory'&&name?join(path,name):path;
+      }
+    }catch(e){if(scpCurrent(workspace))sq('scp-error').textContent=String(e);}
   };
-  let localGeneration=0;
-  let localDirectory='~',remoteDirectory='/';
+  function beginBrowse(side,path){
+    const workspace=scpWorkspace;
+    const generation=beginScpBrowse(workspace,side);
+    const list=sq(side==='local'?'scp-local-entries':'scp-entries');
+    sq(side==='local'?'scp-local-dir':'scp-dir').value=path;
+    dragSide=null;
+    list.replaceChildren(el('p','','Chargement…'));updateScpControls();
+    return {workspace,generation,list};
+  }
   async function browseLocal(path){
-    const generation=++localGeneration;
-    const list=sq('scp-local-entries');list.replaceChildren(el('p','','Chargement…'));
+    if(!scp.open||queueRunning)return;
+    const {workspace,generation,list}=beginBrowse('local',path);
     try{
+      scpSession();
       const data=await invoke('local_list',{path});
-      if(generation!==localGeneration||!scp.open)return;
-      selections.local.clear();localDirectory=data.path;sq('scp-local-dir').value=data.path;list.replaceChildren();
+      if(!browseCurrent(workspace,'local',generation))return;
+      scpSession();completeScpBrowse(workspace,'local',generation,data.path);
+      sq('scp-local-dir').value=data.path;list.replaceChildren();
       for(const entry of [...data.entries].sort((a,b)=>Number(b.kind==='directory')-Number(a.kind==='directory')||a.name.localeCompare(b.name,undefined,{numeric:true}))){
         if(!['directory','file'].includes(entry.kind))continue;
         const b=button((entry.kind==='directory'?'📁 ':'📄 ')+entry.name,()=>{
-          if(scpRun||queueRunning)return;
+          if(queueRunning||!browseCurrent(workspace,'local',generation))return;
           if(entry.kind==='directory'){browseLocal(entry.path);return;}
           if(sq('scp-direction').value==='upload'){sq('scp-kind').value='file';sq('scp-local').value=entry.path;}
         });
-        b.style.cssText='flex:1;text-align:left';const row=el('div');row.style.display='flex';row.append(b);selectScp('local',entry,row);list.append(row);
+        b.disabled=queueRunning;b.style.cssText='flex:1;text-align:left';const row=el('div');row.style.display='flex';row.append(b);selectScp('local',entry,row,workspace,generation);list.append(row);
       }
-    }catch(e){if(generation===localGeneration){list.replaceChildren(el('p','',String(e)));}}
+    }catch(e){if(browseCurrent(workspace,'local',generation)){list.replaceChildren(el('p','',String(e)));sq('scp-error').textContent=String(e);}}
+    finally{if(scpCurrent(workspace))updateScpControls();}
   }
+  function invalidateScpInput(side){
+    if(!scpWorkspace||queueRunning)return;
+    beginScpBrowse(scpWorkspace,side);dragSide=null;
+    sq(side==='local'?'scp-local-entries':'scp-entries').replaceChildren(el('p','empty-list','Cliquez sur Ouvrir pour confirmer le dossier.'));
+    updateScpControls();
+  }
+  sq('scp-local-dir').oninput=()=>invalidateScpInput('local');
+  sq('scp-dir').oninput=()=>invalidateScpInput('remote');
   sq('scp-local-go').onclick=()=>browseLocal(sq('scp-local-dir').value);
-  sq('scp-refresh-local').onclick=()=>browseLocal(localDirectory);
+  sq('scp-refresh-local').onclick=()=>browseLocal(scpPath('local')||sq('scp-local-dir').value);
   sq('scp-local-dir').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!queueRunning)browseLocal(e.target.value);}};
-  sq('scp-local-up').onclick=()=>browseLocal(parent(localDirectory));
+  sq('scp-local-up').onclick=()=>{if(scpPath('local'))browseLocal(parent(scpPath('local')));};
   sq('scp-local-use').onclick=()=>{
-    if(scpRun)return;
-    if(sq('scp-direction').value==='upload'){sq('scp-kind').value='directory';sq('scp-local').value=localDirectory;}
-    else{const name=sq('scp-remote').value.split('/').filter(Boolean).at(-1);if(!name){sq('scp-error').textContent='Choisissez d’abord le fichier distant.';return;}sq('scp-local').value=join(localDirectory,name);}
+    const path=scpPath('local');if(queueRunning||!path)return;
+    if(sq('scp-direction').value==='upload'){sq('scp-kind').value='directory';sq('scp-local').value=path;}
+    else{const name=sq('scp-remote').value.split('/').filter(Boolean).at(-1);if(!name){sq('scp-error').textContent='Choisissez d’abord la source distante.';return;}sq('scp-local').value=join(path,name);}
   };
-  let browseGeneration=0;
   const quoteScp=s=>"'"+s.replaceAll("'","'\\''")+"'";
   async function browseScp(path){
-    const generation=++browseGeneration;
-    if(!path.startsWith('/')||/[\x00-\x1f\x7f]/.test(path))throw Error('Chemin absolu requis.');
-    const list=sq('scp-entries');list.replaceChildren(el('p','','Chargement…'));
-    const command="LC_ALL=C; cd "+quoteScp(path)+" && find . -mindepth 1 -maxdepth 1 -printf '%y\\0%f\\0'";
-    const result=await invoke('remote_exec',{sessionId:sessionFor(scpTab),command});
-    if(generation!==browseGeneration||!scp.open)return;
-    if(result.code!==0)throw Error('Impossible de lire ce dossier (find GNU et droits de lecture requis).');
-    const parts=result.stdout.split('\0');if(parts.pop()!==''||parts.length%2)throw Error('Liste distante invalide.');
-    selections.remote.clear();remoteDirectory=path;sq('scp-dir').value=path;list.replaceChildren();
-    const entries=[];for(let i=0;i<parts.length;i+=2)entries.push({kind:parts[i],name:parts[i+1]});
-    entries.sort((a,b)=>Number(b.kind==='d')-Number(a.kind==='d')||a.name.localeCompare(b.name,undefined,{numeric:true}));
-    for(const {kind,name} of entries){
-      if(!['d','f'].includes(kind)||!name||name==='.'||name==='..'||/[\/\x00-\x1f\x7f]/.test(name))continue;
-      const target=join(path,name);
-      const b=button((kind==='d'?'📁 ':'📄 ')+name,()=>{if(scpRun)return;if(kind==='d')browseSafe(target);else if(sq('scp-direction').value==='download'){sq('scp-kind').value='file';sq('scp-remote').value=target;sq('scp-local').value='';}});
-      b.style.flex='1';b.style.textAlign='left';const row=el('div');row.style.display='flex';row.append(b);selectScp('remote',{path:target,name,kind},row);list.append(row);
-    }
+    if(!scp.open||queueRunning)return;
+    const {workspace,generation,list}=beginBrowse('remote',path);
+    try{
+      if(!path.startsWith('/')||/[\x00-\x1f\x7f]/.test(path))throw Error('Chemin absolu requis.');
+      const command="LC_ALL=C; cd "+quoteScp(path)+" && find . -mindepth 1 -maxdepth 1 -printf '%y\\0%f\\0'";
+      const result=await invoke('remote_exec',{sessionId:scpSession(),command});
+      if(!browseCurrent(workspace,'remote',generation))return;
+      scpSession();
+      if(result.code!==0)throw Error('Impossible de lire ce dossier (find GNU et droits de lecture requis).');
+      const entries=parseScpListing(result.stdout);
+      completeScpBrowse(workspace,'remote',generation,path);
+      entries.sort((a,b)=>Number(b.kind==='d')-Number(a.kind==='d')||a.name.localeCompare(b.name,undefined,{numeric:true}));
+      list.replaceChildren();
+      for(const {kind,name} of entries){
+        if(!['d','f'].includes(kind)||!name||name==='.'||name==='..'||/[\/\x00-\x1f\x7f]/.test(name))continue;
+        const target=join(path,name);
+        const b=button((kind==='d'?'📁 ':'📄 ')+name,()=>{if(queueRunning||!browseCurrent(workspace,'remote',generation))return;if(kind==='d')browseScp(target);else if(sq('scp-direction').value==='download'){sq('scp-kind').value='file';sq('scp-remote').value=target;sq('scp-local').value='';}});
+        b.disabled=queueRunning;b.style.flex='1';b.style.textAlign='left';const row=el('div');row.style.display='flex';row.append(b);selectScp('remote',{path:target,name,kind},row,workspace,generation);list.append(row);
+      }
+      if(!list.children.length)list.append(el('p','empty-list','Aucun fichier ou dossier.'));
+    }catch(e){if(browseCurrent(workspace,'remote',generation)){sq('scp-error').textContent=String(e);list.replaceChildren(el('p','',String(e)));}}
+    finally{if(scpCurrent(workspace))updateScpControls();}
   }
-  function browseSafe(path){const pending=browseScp(path),generation=browseGeneration;pending.catch(e=>{if(generation!==browseGeneration||!scp.open)return;sq('scp-error').textContent=String(e);sq('scp-entries').replaceChildren(el('p','',String(e)));});}
-  sq('scp-browse').onclick=()=>{sq('scp-browser').hidden=false;browseSafe(parent(sq('scp-remote').value||'/'));};
-  sq('scp-go').onclick=()=>browseSafe(sq('scp-dir').value);
-  sq('scp-refresh-remote').onclick=()=>browseSafe(remoteDirectory);
-  sq('scp-dir').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!queueRunning)browseSafe(e.target.value);}};
-  sq('scp-up').onclick=()=>browseSafe(parent(sq('scp-dir').value));
-  sq('scp-use-dir').onclick=()=>{if(scpRun)return;if(sq('scp-direction').value==='download'){const path=sq('scp-dir').value;if(path==='/'){sq('scp-error').textContent='Choisissez un sous-dossier distant.';return;}sq('scp-kind').value='directory';sq('scp-remote').value=path;sq('scp-local').value='';return;}const local=sq('scp-local').value.split(String.fromCharCode(92)).join('/');const name=local.split('/').filter(Boolean).at(-1);if(!name){sq('scp-error').textContent='Choisissez d’abord la source locale.';return;}sq('scp-remote').value=join(sq('scp-dir').value,name);};
-  let queueRunning=false,queueStop=false,queue=[],dragSide=null;
-  const selections={local:new Map(),remote:new Map()};
+  sq('scp-browse').onclick=()=>{sq('scp-browser').hidden=false;browseScp(parent(sq('scp-remote').value||'/'));};
+  sq('scp-go').onclick=()=>browseScp(sq('scp-dir').value);
+  sq('scp-refresh-remote').onclick=()=>browseScp(scpPath('remote')||sq('scp-dir').value);
+  sq('scp-dir').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!queueRunning)browseScp(e.target.value);}};
+  sq('scp-up').onclick=()=>{if(scpPath('remote'))browseScp(parent(scpPath('remote')));};
+  sq('scp-use-dir').onclick=()=>{
+    const path=scpPath('remote');if(queueRunning||!path)return;
+    if(sq('scp-direction').value==='download'){if(path==='/'){sq('scp-error').textContent='Choisissez un sous-dossier distant.';return;}sq('scp-kind').value='directory';sq('scp-remote').value=path;sq('scp-local').value='';return;}
+    const name=sq('scp-local').value.replaceAll('\\','/').split('/').filter(Boolean).at(-1);
+    if(!name){sq('scp-error').textContent='Choisissez d’abord la source locale.';return;}sq('scp-remote').value=join(path,name);
+  };
   function renderQueue(){
     const list=sq('scp-queue');list.replaceChildren();
     if(!queue.length)list.append(el('p','empty-list','Aucun transfert en attente.'));
-    for(const job of queue){const row=el('div','',job.status+' · '+job.source+' → '+job.dest);row.title=job.error||'';list.append(row);}
+    for(const job of queue){const row=el('div','',job.status+' · '+(job.direction==='upload'?'Local → distant : ':'Distant → local : ')+job.source+' → '+job.dest);row.title=job.error||'';list.append(row);}
+    updateScpControls();
   }
-  function selectScp(side,entry,container){
+  function selectScp(side,entry,container,workspace,generation){
     container.classList.add('scp-entry');
-    const cb=el('input');cb.type='checkbox';cb.setAttribute('aria-label','Sélectionner '+entry.name);
-    cb.onchange=()=>{if(queueRunning){cb.checked=selections[side].has(entry.path);return;}if(cb.checked)selections[side].set(entry.path,entry);else selections[side].delete(entry.path);};
+    const cb=el('input');cb.type='checkbox';cb.disabled=queueRunning;cb.setAttribute('aria-label','Sélectionner '+entry.name);
+    const selected=workspace.panes[side].selected;
+    cb.onchange=()=>{if(queueRunning||!browseCurrent(workspace,side,generation)){cb.checked=selected.has(entry.path);return;}if(cb.checked)selected.set(entry.path,entry);else selected.delete(entry.path);updateScpControls();};
     container.prepend(cb);container.draggable=true;
-    container.ondragstart=e=>{if(queueRunning){e.preventDefault();return;}if(!selections[side].has(entry.path)){selections[side].clear();selections[side].set(entry.path,entry);for(const input of container.parentElement.querySelectorAll('input[type=checkbox]'))input.checked=input===cb;}dragSide=side;e.dataTransfer.setData('text/plain','origamishell-scp');e.dataTransfer.effectAllowed='copy';};
+    container.ondragstart=e=>{if(queueRunning||!browseCurrent(workspace,side,generation)){e.preventDefault();return;}if(!selected.has(entry.path)){selected.clear();selected.set(entry.path,entry);for(const input of container.parentElement.querySelectorAll('input[type=checkbox]'))input.checked=input===cb;}dragSide=side;e.dataTransfer.setData('text/plain','origamishell-scp');e.dataTransfer.effectAllowed='copy';updateScpControls();};
     container.ondragend=()=>{dragSide=null;};
+  }
+  function appendScpJobs(jobs){
+    const previous=queue.length;
+    for(const job of jobs)if(!queue.some(j=>j.source===job.source&&j.dest===job.dest&&j.direction===job.direction&&j.status==='En attente'))queue.push(job);
+    return queue.length-previous;
+  }
+  async function dropScpFiles(paths){
+    if(queueRunning||!paths.length)return;
+    const workspace=scpWorkspace,destination=scpPath('remote');
+    if(!destination)return;
+    const generation=workspace.panes.remote.generation;
+    try{
+      scpSession();
+      const items=await invoke('local_drop_entries',{paths});
+      if(!scpCurrent(workspace))return;
+      if(queueRunning||!browseCurrent(workspace,'remote',generation)||scpPath('remote')!==destination){
+        if(!queueRunning)sq('scp-status').textContent='Dépôt ignoré : le dossier de destination a changé.';
+        return;
+      }
+      scpSession();const added=appendScpJobs(scpUploadJobs(workspace,items));
+      sq('scp-error').textContent='';renderQueue();
+      sq('scp-status').textContent=added?added+' élément(s) ajouté(s) à la file · lancez les transferts lorsque vous êtes prêt.':'Les éléments sont déjà dans la file.';
+    }catch(e){if(scpCurrent(workspace))sq('scp-error').textContent=String(e);}
   }
   function addSelected(side){
     if(queueRunning)return;
-    const directory=side==='local'?remoteDirectory:localDirectory;
-    if(!directory||directory==='~'){sq('scp-error').textContent='Ouvrez le dossier de destination.';return;}
-    for(const entry of selections[side].values()){
-      const dest=join(directory,entry.name);
-      if(!queue.some(j=>j.source===entry.path&&j.dest===dest&&j.direction===(side==='local'?'upload':'download')&&j.status==='En attente'))queue.push({direction:side==='local'?'upload':'download',source:entry.path,dest,status:'En attente'});
-    }
-    renderQueue();
+    try{
+      scpSession();
+      appendScpJobs(scpSelectionJobs(scpWorkspace,side));
+      sq('scp-error').textContent='';renderQueue();
+    }catch(e){sq('scp-error').textContent=String(e);}
   }
   async function runScpQueue(){
     if(queueRunning||!queue.some(j=>j.status==='En attente'))return;
-    let sessionId;try{sessionId=sessionFor(scpTab);}catch(e){sq('scp-error').textContent=String(e);return;}
-    if(!confirm('Exécuter les transferts en attente ? Aucun fichier existant ne sera écrasé.'))return;
+    const workspace=scpWorkspace;
+    let sessionId;try{sessionId=scpSession();}catch(e){sq('scp-error').textContent=String(e);return;}
+    const count=queue.filter(j=>j.status==='En attente').length;
+    if(!confirm('Exécuter '+count+' transfert(s) en attente sur '+sq('scp-connection').textContent+' ? Aucun fichier existant ne sera écrasé.'))return;
     queueRunning=true;queueStop=false;scpBusy(true);sq('scp-error').textContent='';
     try{
       for(const job of queue){
         if(queueStop)break;if(job.status!=='En attente')continue;
+        try{scpSession();}catch(e){sq('scp-error').textContent=String(e);queueStop=true;break;}
         const transferId=crypto.randomUUID();scpRun=transferId;job.status='En cours';renderQueue();
+        sq('scp-progress').value=0;
         const progress=new Channel();const since=performance.now();
-        progress.onmessage=p=>{if(scpRun!==transferId)return;sq('scp-progress').value=p.totalBytes?Math.min(100,100*p.bytes/p.totalBytes):p.done?100:0;sq('scp-status').textContent=fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+fmt(p.bytes/Math.max(.15,(performance.now()-since)/1000))+'/s';};
-        try{await invoke('scp_transfer',{sessionId,transferId,direction:job.direction,source:job.source,dest:job.dest,progress});job.status='Terminé';}
+        progress.onmessage=p=>{if(scpRun!==transferId)return;sq('scp-progress').value=Math.min(100,p.totalBytes?100*p.bytes/p.totalBytes:100*p.done/Math.max(1,p.totalItems));sq('scp-status').textContent=fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+p.done+'/'+p.totalItems+' éléments · '+fmt(p.bytes/Math.max(.15,(performance.now()-since)/1000))+'/s';};
+        try{await invoke('scp_transfer',{sessionId,transferId,direction:job.direction,source:job.source,dest:job.dest,progress});job.status='Terminé';sq('scp-progress').value=100;}
         catch(e){job.status=queueStop?'Annulé':'Échec';job.error=String(e);sq('scp-error').textContent=job.error;queueStop=true;}
         finally{scpRun=null;renderQueue();}
       }
       sq('scp-status').textContent=queueStop?'File interrompue':'File terminée';
-    }finally{queueRunning=false;scpBusy(false);browseLocal(localDirectory);browseSafe(remoteDirectory);}
+    }finally{
+      queueRunning=false;scpBusy(false);
+      if(scpCurrent(workspace)){try{scpSession();const local=scpPath('local'),remote=scpPath('remote');if(local)browseLocal(local);if(remote)browseScp(remote);}catch(e){sq('scp-error').textContent=String(e);}}
+    }
   }
   sq('scp-start').onclick=()=>{
     if(queueRunning)return;
     const direction=sq('scp-direction').value,local=sq('scp-local').value,remote=sq('scp-remote').value;
     if(!local||!remote.startsWith('/')||remote.endsWith('/')||/[\x00-\x1f\x7f]/.test(remote)){sq('scp-error').textContent='Choisissez les chemins source et destination.';return;}
-    queue.push({direction,source:direction==='upload'?local:remote,dest:direction==='upload'?remote:local,status:'En attente'});renderQueue();runScpQueue();
+    try{scpSession();}catch(e){sq('scp-error').textContent=String(e);return;}
+    const job={direction,source:direction==='upload'?local:remote,dest:direction==='upload'?remote:local,status:'En attente'};
+    appendScpJobs([job]);
+    renderQueue();runScpQueue();
   };
   sq('scp-add-local').onclick=()=>addSelected('local');
   sq('scp-add-remote').onclick=()=>addSelected('remote');
   sq('scp-run-queue').onclick=runScpQueue;
   sq('scp-clear-queue').onclick=()=>{if(!queueRunning){queue=[];renderQueue();}};
-  sq('scp-retry-queue').onclick=()=>{if(queueRunning)return;for(const job of queue)if(['Échec','Annulé'].includes(job.status))job.status='En attente';renderQueue();};
+  sq('scp-retry-queue').onclick=()=>{if(queueRunning)return;for(const job of queue)if(['Échec','Annulé'].includes(job.status)){job.status='En attente';delete job.error;}renderQueue();};
   sq('scp-cancel').onclick=async()=>{queueStop=true;if(!scpRun)return;sq('scp-cancel').disabled=true;try{await invoke('transfer_cancel',{transferId:scpRun});}catch(e){sq('scp-error').textContent=String(e);}};
   for(const [side,id] of [['local','scp-local-entries'],['remote','scp-entries']]){
-    const target=sq(id);target.ondragover=e=>{if(!queueRunning&&dragSide&&dragSide!==side){e.preventDefault();e.dataTransfer.dropEffect='copy';}};
+    const target=sq(id);target.ondragover=e=>{if(!queueRunning&&dragSide&&dragSide!==side&&scpPath(side)&&scpPath(dragSide)){e.preventDefault();e.dataTransfer.dropEffect='copy';}};
     target.ondrop=e=>{if(!queueRunning&&dragSide&&dragSide!==side){e.preventDefault();addSelected(dragSide);dragSide=null;}};
   }
   async function makeScpDir(side){
-    if(queueRunning)return;
+    const workspace=scpWorkspace,path=scpPath(side);
+    if(queueRunning||!path)return;
     const name=prompt('Nom du nouveau dossier');if(!name)return;
     if(name==='.'||name==='..'||/[\\/\x00-\x1f\x7f]/.test(name)){sq('scp-error').textContent='Nom invalide.';return;}
     try{
-      if(side==='local'){await invoke('local_mkdir',{path:join(localDirectory,name)});await browseLocal(localDirectory);}
-      else{const result=await invoke('remote_exec',{sessionId:sessionFor(scpTab),command:'umask 077; mkdir -- '+quoteScp(join(remoteDirectory,name))});if(result.code!==0)throw Error('Création distante impossible.');browseSafe(remoteDirectory);}
-    }catch(e){sq('scp-error').textContent=String(e);}
+      const sessionId=scpSession();
+      if(side==='local')await invoke('local_mkdir',{path:join(path,name)});
+      else{const result=await invoke('remote_exec',{sessionId,command:'umask 077; mkdir -- '+quoteScp(join(path,name))});if(result.code!==0)throw Error('Création distante impossible.');}
+      if(scpCurrent(workspace)&&scpPath(side)===path&&!queueRunning){scpSession();if(side==='local')browseLocal(path);else browseScp(path);}
+    }catch(e){if(scpCurrent(workspace))sq('scp-error').textContent=String(e);}
   }
   sq('scp-mkdir-local').onclick=()=>makeScpDir('local');
   sq('scp-mkdir-remote').onclick=()=>makeScpDir('remote');
   function openScp(){
     try{
       if(!isDesktop)throw Error('SCP nécessite OrigamiShell desktop.');
-      const tab=activeTab();sessionFor(tab);scpTab=tab;
+      if(scp.open)return;
+      const tab=activeTab();scpWorkspace=createScpWorkspace(sessionFor(tab));scpTab=tab;dragSide=null;queue=[];
       sq('scp-connection').textContent=tab.host.username+'@'+tab.host.address+':'+tab.host.port;
-      sq('scp-local').value='';sq('scp-remote').value='';sq('scp-direction').value='upload';sq('scp-kind').value='file';sq('scp-kind').querySelector('[value=directory]').disabled=false;sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;scpBusy(false);
-      queue=[];renderQueue();++browseGeneration;++localGeneration;sq('scp-browser').hidden=false;sq('scp-entries').replaceChildren();scp.showModal();browseLocal('~');browseSafe('/');
+      sq('scp-local').value='';sq('scp-remote').value='';sq('scp-direction').value='upload';sq('scp-kind').value='file';sq('scp-status').textContent='';sq('scp-error').textContent='';sq('scp-progress').value=0;scpBusy(false);renderQueue();
+      sq('scp-browser').hidden=false;scp.showModal();browseLocal('~');browseScp('/');
     }catch(e){notify(String(e),true);}
   }
   const multi=modal('Exécution multiserveur','Canaux indépendants sur les sessions SSH déjà ouvertes');
