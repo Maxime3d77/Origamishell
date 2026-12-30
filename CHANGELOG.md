@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.13-alpha
+- Profil HTTPS : option expérimentale « Afficher dans l’onglet » (WebView native enfant), avec redimensionnement, écran partagé et masquage lors des menus/dialogues/changements d’onglet. Les profils existants conservent leur fenêtre dédiée par défaut.
+- Barre locale d’origine HTTPS et état, focus, reconnexion, mode séparé de secours pour une seule tentative sans modifier le profil.
+- Permissions locales attribuées aux labels de webviews et non aux fenêtres parentes ; commandes sensibles identifiées par la webview appelante. Les vues distantes conservent le refus de navigations inter-origines, pop-ups, téléchargements et permissions. Pas de transmission du coffre ni de dérogation TLS.
+- Réception des dépôts natifs SSH/SFTP/SCP par la webview locale en mode multiwebview. Recette native Windows/Linux (y compris les interactions RDP/VNC et l’éditeur) à réaliser.
+
 ## 0.8.12-alpha
 - Nouveau profil HTTPS pour les interfaces d’administration (iDRAC, iLO, IPMI, Proxmox, TrueNAS…). Adresse, port et chemin initial enregistrables ; favoris, recherche et workspaces.
 - Navigateur natif en fenêtre dédiée, contrôlé depuis un onglet : ouverture, focus, reconnexion, fermeture et repli explicite vers le navigateur système.

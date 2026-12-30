@@ -61,6 +61,8 @@ export function validateHost(host) {
   if (!host.name.trim()) return 'Le nom est obligatoire.';
   if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse invalide.';
   if(!['ssh','rdp','vnc','web'].includes(host.protocol??'ssh'))return 'Protocole invalide.';
+  if(host.web_embedded!==undefined&&typeof host.web_embedded!=='boolean')return 'Mode web intégré invalide.';
+  if(host.web_embedded&&host.protocol!=='web')return 'Mode web intégré réservé aux profils HTTPS.';
   if(host.protocol==='web'){
     if(host.username||host.identity||host.credential_id||host.tmux)return 'Web : saisie des identifiants dans le navigateur uniquement.';
     try{webProfileUrl(host);}catch(e){return String(e.message||e);}

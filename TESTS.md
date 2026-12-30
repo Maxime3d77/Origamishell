@@ -1,5 +1,14 @@
 # Vérifications de l'alpha
 
+## Recette 0.8.13-alpha — Mode HTTPS intégré expérimental
+
+- Tests Rust/JS : anciens profils toujours en fenêtre séparée, opt-in HTTPS uniquement, limitation du rectangle natif à la taille du client, invalidation des rectangles masqués/vides/hors limites, coordonnées physiques en haute densité, visibilité en fonction des menus/dialogues/onglets.
+- Recette native à réaliser sous Windows (échelles 100 % / 150 % / 200 %) et Linux (X11 et Wayland) : ouvrir deux profils HTTPS de test intégrés, changer d’onglet, redimensionner la fenêtre, la colonne et l’écran partagé, ouvrir un terminal, revenir à l’accueil, ouvrir menus/dialogues et déplacer les onglets ; aucune vue distante ne doit recouvrir les commandes locales. Vérifier le focus, la fermeture, les reconnexions rapides et la disparition des vues lors de la fermeture principale.
+- Tester l’option en fenêtre séparée pour une seule tentative, la restauration au prochain reconnect et les anciens profils. Vérifier que la barre affiche l’origine configurée, et non le titre arbitraire d’une page distante.
+- Tester dans une vue enfant et une fenêtre séparée les appels IPC non autorisés, les plugins fenêtre/dialogue/événements, redirections inter-origines, permissions, pop-ups, téléchargements, vérification native TLS. Les vues distantes ne doivent pas hériter des droits de la vue principale.
+- Test de non-régression multiwebview : au démarrage puis avec un navigateur enfant actif, vérifier authentification SSH/MFA, remplacement d’empreinte, ouverture RDP/VNC, SCP, éditeur distant, sélecteurs de fichiers, synchronisation cloud une fois les sessions fermées et dépôts natifs dans le terminal, SFTP et SCP. Vérifier le redimensionnement de la vue principale et des fenêtres éditeur séparées.
+- Le mode intégré utilise une fonctionnalité Tauri expérimentale : compilation CI et recette sur plusieurs matériels requises avant activation générale. Certificats auto-signés et connexion automatique restent hors périmètre.
+
 ## Recette 0.8.12-alpha — Administration HTTPS
 
 - Tests JS et Rust : URL HTTPS, IPv4/IPv6, port personnalisé, chemin initial, rejet des valeurs ambiguës et des origines internes, refus des identifiants du coffre et du mode post-quantique obligatoire lors de la connexion. Les tests existants restent applicables aux profils SSH/RDP/VNC.

@@ -40,12 +40,12 @@ async fn session_open(state: State<'_, AppState>, request: SessionRequest, manua
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-fn session_auth_reply(window:tauri::WebviewWindow,state:State<AppState>,id:String,reply:origamishell_core::AuthReply)->Result<(),String>{
+fn session_auth_reply(window:tauri::Webview,state:State<AppState>,id:String,reply:origamishell_core::AuthReply)->Result<(),String>{
     if window.label()!="main"{return Err("Fenêtre d’authentification non autorisée.".into())}
     state.sessions.auth_reply(&id,reply)
 }
 #[tauri::command]
-async fn ssh_replace_host_key(window:tauri::WebviewWindow,host:Host,fingerprint:String)->Result<(),String>{
+async fn ssh_replace_host_key(window:tauri::Webview,host:Host,fingerprint:String)->Result<(),String>{
     if window.label()!="main"{return Err("Fenêtre non autorisée".into());}
     tauri::async_runtime::spawn_blocking(move||origamishell_core::replace_openssh_host_key(&host,&fingerprint)).await.map_err(|e|e.to_string())?
 }
@@ -54,9 +54,9 @@ fn dependency_status() -> Vec<origamishell_core::platform::DependencyStatus> { o
 #[tauri::command]
 fn vnc_engine()->Option<String>{origamishell_core::vnc::engine_info()}
 #[tauri::command]
-fn vnc_open(window:tauri::WebviewWindow,state:State<AppState>,id:String,host:Host,viewport:Option<origamishell_core::rdp_embed::Viewport>,output:Channel<origamishell_core::vnc::Event>)->Result<(),String>{
+fn vnc_open(window:tauri::Webview,state:State<AppState>,id:String,host:Host,viewport:Option<origamishell_core::rdp_embed::Viewport>,output:Channel<origamishell_core::vnc::Event>)->Result<(),String>{
     if window.label()!="main"{return Err("Fenêtre VNC non autorisée.".into())}
-    #[cfg(windows)] let parent=if viewport.is_some(){Some(window.hwnd().map_err(|e|e.to_string())?.0 as usize)}else{None};
+    #[cfg(windows)] let parent=if viewport.is_some(){Some(window.window().hwnd().map_err(|e|e.to_string())?.0 as usize)}else{None};
     #[cfg(not(windows))] let parent=None;
     state.vnc.open(id,host,viewport,parent,move |event|{let _=output.send(event);})
 }
@@ -67,10 +67,10 @@ fn vnc_close(state:State<AppState>,id:String)->Result<(),String>{state.vnc.close
 #[tauri::command]
 fn rdp_engine() -> Option<String> { rdp::engine_info() }
 #[tauri::command]
-async fn rdp_open(window:tauri::WebviewWindow,state: State<'_, AppState>, id: String, host: Host, password: String, viewport: Option<origamishell_core::rdp_embed::Viewport>, output: Channel<rdp::RdpEvent>) -> Result<(), String> {
+async fn rdp_open(window:tauri::Webview,state: State<'_, AppState>, id: String, host: Host, password: String, viewport: Option<origamishell_core::rdp_embed::Viewport>, output: Channel<rdp::RdpEvent>) -> Result<(), String> {
     if window.label()!="main"{return Err("Fenêtre RDP non autorisée.".into())}
     #[cfg(windows)]
-    let parent=if viewport.is_some(){Some(window.hwnd().map_err(|e|e.to_string())?.0 as usize)}else{None};
+    let parent=if viewport.is_some(){Some(window.window().hwnd().map_err(|e|e.to_string())?.0 as usize)}else{None};
     let sessions = state.rdp.clone();
     let vault = state.vault.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -166,7 +166,7 @@ fn transfer_cancel(state:State<AppState>,transfer_id:String)->Result<(),String>{
     Ok(())
 }
 #[tauri::command]
-async fn scp_transfer(window:tauri::WebviewWindow,state:State<'_,AppState>,session_id:String,transfer_id:String,direction:transfer::Direction,source:String,dest:String,progress:Channel<transfer::Progress>)->Result<transfer::TransferResult,String>{
+async fn scp_transfer(window:tauri::Webview,state:State<'_,AppState>,session_id:String,transfer_id:String,direction:transfer::Direction,source:String,dest:String,progress:Channel<transfer::Progress>)->Result<transfer::TransferResult,String>{
     if window.label()!="main"{return Err("Fenêtre SCP non autorisée.".into())}
     if transfer_id.is_empty()||transfer_id.len()>128{return Err("Identifiant de transfert invalide".into())}
     let control=state.sessions.remote(&session_id)?;
@@ -263,7 +263,7 @@ async fn editor_open(app:tauri::AppHandle,state:State<'_,AppState>,session_id:St
     Ok(())
 }
 #[tauri::command]
-fn editor_context(window:tauri::WebviewWindow,state:State<AppState>)->Result<EditorContext,String>{
+fn editor_context(window:tauri::Webview,state:State<AppState>)->Result<EditorContext,String>{
     state.editors.lock().map_err(|e|e.to_string())?.get(window.label()).cloned().ok_or("Éditeur introuvable".into())
 }
 fn check_editor_path(state:&AppState,id:&str,path:&str)->Result<(),String>{
@@ -321,7 +321,7 @@ async fn cloud_login_cancel(state:State<'_,AppState>)->Result<(),String>{
     tauri::async_runtime::spawn_blocking(move||{*login.lock().map_err(|e|e.to_string())?=None;Ok(())}).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn cloud_sync(window:tauri::WebviewWindow,state:State<'_,AppState>,password:String,phrase:String,resolution:Option<origamishell_core::sync::Resolution>)->Result<origamishell_core::sync::SyncResult,String>{
+async fn cloud_sync(window:tauri::Webview,state:State<'_,AppState>,password:String,phrase:String,resolution:Option<origamishell_core::sync::Resolution>)->Result<origamishell_core::sync::SyncResult,String>{
     if window.label()!="main"{return Err("Fenêtre de synchronisation non autorisée.".into())}
     if !state.editors.lock().map_err(|e|e.to_string())?.is_empty()||!state.sessions.is_empty()?||!state.rdp.is_empty()?||!state.vnc.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
         return Err("Fermez toutes les sessions, éditeurs et transferts avant la synchronisation.".into())
@@ -334,7 +334,7 @@ async fn cloud_sync(window:tauri::WebviewWindow,state:State<'_,AppState>,passwor
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-fn cloud_sync_remember(window:tauri::WebviewWindow,state:State<AppState>,phrase:String)->Result<(),String>{
+fn cloud_sync_remember(window:tauri::Webview,state:State<AppState>,phrase:String)->Result<(),String>{
     if window.label()!="main"{return Err("Fenêtre non autorisée.".into())}
     let _guard=state.config_lock.lock().map_err(|e|e.to_string())?;
     let config=origamishell_core::load_config(&state.config_path)?;
@@ -342,7 +342,7 @@ fn cloud_sync_remember(window:tauri::WebviewWindow,state:State<AppState>,phrase:
     state.vault.lock().map_err(|e|e.to_string())?.remember_sync_phrase(&config.cloud_url,&config.cloud_username,phrase)
 }
 #[tauri::command]
-async fn cloud_sync_auto(window:tauri::WebviewWindow,state:State<'_,AppState>)->Result<origamishell_core::sync::SyncResult,String>{
+async fn cloud_sync_auto(window:tauri::Webview,state:State<'_,AppState>)->Result<origamishell_core::sync::SyncResult,String>{
     if window.label()!="main"{return Err("Fenêtre de synchronisation non autorisée.".into())}
     if !state.editors.lock().map_err(|e|e.to_string())?.is_empty()||!state.sessions.is_empty()?||!state.rdp.is_empty()?||!state.vnc.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
         return Err("Synchronisation reportée : session, éditeur ou transfert ouvert.".into())
@@ -536,7 +536,7 @@ fn main() {
             app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), rdp: rdp::RdpSessions::default(), vnc: origamishell_core::vnc::Sessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(trusted_invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, ssh_replace_host_key, dependency_status, vnc_engine, vnc_open, vnc_viewport, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_send_shortcut, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, scp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart, admin_web::web_open, admin_web::web_focus, admin_web::web_close, admin_web::web_external]))
+        .invoke_handler(trusted_invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, ssh_replace_host_key, dependency_status, vnc_engine, vnc_open, vnc_viewport, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_send_shortcut, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, scp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart, admin_web::web_open, admin_web::web_focus, admin_web::web_viewport, admin_web::web_close, admin_web::web_external]))
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){

@@ -14,3 +14,22 @@ export function webProfileConnectable(host){
   if(host.quantum_policy==='require')throw Error('Le navigateur ne permet pas de vérifier un échange post-quantique obligatoire.');
   return webProfileUrl(host);
 }
+
+// Convert the local content rectangle to physical coordinates, without
+// exposing native browser pixels outside the visible local application pane.
+export function webViewport(rect,scale,viewport,visible){
+  const hidden={x:0,y:0,width:1,height:1,visible:false};
+  if(!visible||!rect||!viewport||!Number.isFinite(scale)||scale<=0||scale>8)return hidden;
+  const values=[rect.left,rect.top,rect.right,rect.bottom,viewport.width,viewport.height];
+  if(!values.every(Number.isFinite)||viewport.width<=0||viewport.height<=0)return hidden;
+  const x=Math.max(0,Math.ceil((rect.left+3)*scale));
+  const y=Math.max(0,Math.ceil((rect.top+3)*scale));
+  const right=Math.floor(Math.min(viewport.width,rect.right-3)*scale);
+  const bottom=Math.floor(Math.min(viewport.height,rect.bottom-3)*scale);
+  const width=right-x,height=bottom-y;
+  if(width<8||height<8||width>32768||height>32768||x>2147483647||y>2147483647)return hidden;
+  return {x,y,width,height,visible:true};
+}
+export function webPaneVisible({panelHidden,documentHidden,dialogOpen,menuOpen,dragging,closing,restarting,running}){
+  return !!running&&!panelHidden&&!documentHidden&&!dialogOpen&&!menuOpen&&!dragging&&!closing&&!restarting;
+}
