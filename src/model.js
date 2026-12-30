@@ -1,3 +1,4 @@
+import {webProfileUrl} from './web-profile.js';
 // Original palettes, shared by the shell, terminal, theme gallery and semantic colors.
 const makeTheme=(label,background,foreground,cursor,selectionBackground,ansi)=>({
   label,background,foreground,cursor,selectionBackground,
@@ -59,7 +60,11 @@ export function validateHost(host) {
   if(!['prefer','require'].includes(host.quantum_policy??'prefer'))return 'Politique post-quantique invalide.';
   if (!host.name.trim()) return 'Le nom est obligatoire.';
   if (!/^[a-zA-Z0-9._:-]+$/.test(host.address) || host.address.startsWith('-') || host.address.length > 253) return 'Adresse invalide.';
-  if(host.protocol==='vnc'){
+  if(!['ssh','rdp','vnc','web'].includes(host.protocol??'ssh'))return 'Protocole invalide.';
+  if(host.protocol==='web'){
+    if(host.username||host.identity||host.credential_id||host.tmux)return 'Web : saisie des identifiants dans le navigateur uniquement.';
+    try{webProfileUrl(host);}catch(e){return String(e.message||e);}
+  }else if(host.protocol==='vnc'){
     if(host.username||host.identity||host.credential_id||host.tmux)return 'VNC utilise uniquement les identifiants saisis dans TigerVNC.';
   }else if(host.protocol==='rdp'){
     const r={...defaultRdp(),...host.rdp};
@@ -79,7 +84,7 @@ export function groupedHosts(hosts, query='', favorites=false) {
   const groups = new Map(), q=query.toLocaleLowerCase().trim();
   for (const host of hosts) {
     if (favorites && !host.favorite) continue;
-    if (q && ![host.name, host.address, host.username,host.group,host.environment,host.protocol||"ssh",host.rdp?.domain].some(v=>String(v||'').toLocaleLowerCase().includes(q))) continue;
+    if (q && ![host.name, host.address, host.username,host.group,host.environment,host.protocol||"ssh",host.rdp?.domain,host.web_path].some(v=>String(v||'').toLocaleLowerCase().includes(q))) continue;
     const group = host.group || 'Sans groupe';
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(host);

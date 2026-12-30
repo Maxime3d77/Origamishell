@@ -42,6 +42,7 @@ OrigamiShell réunit vos connexions SSH, transferts SFTP, bureaux distants et ou
 | Dossiers, favoris, recherches, workspaces | Éditeur de configuration avec coloration syntaxique |
 | Palette de commandes Ctrl+K, thèmes personnalisables | Snippets, commandes multiserveurs, supervision CPU/RAM/disque |
 | RDP en fenêtre ou dans un onglet (selon plateforme) | Authentification par mot de passe, clé, agent ; MFA Windows native depuis 0.7.7 |
+| Administration HTTPS en fenêtre dédiée | Profils web, favoris, workspaces, navigateur système en secours |
 
 ### Nouveautés de la branche 0.8.0-alpha
 
@@ -68,6 +69,16 @@ Ces nouveautés doivent passer la recette CI et les essais sur des serveurs rée
 - TigerVNC et OpenSSH privés inclus dans l'installateur Windows ; validation de présence, installation, mise à niveau, réparation et désinstallation en CI.
 - RDP : récupération du focus clavier FreeRDP sous Linux X11/XWayland, affichage de la fenêtre native Windows et mode séparé de secours.
 - 0.8.11-alpha : dépôt natif depuis l'explorateur vers la file SCP et isolation de la navigation et des sélections par connexion SSH. La recette graphique sur Linux et Windows reste nécessaire.
+
+### Administration HTTPS (0.8.12-alpha)
+
+Dans **Nouvelle connexion**, choisissez **HTTPS · Administration web**. Indiquez un nom, un DNS ou une adresse IP (sans schéma ni port), le port HTTPS (443 par défaut, par exemple 8006 pour Proxmox) et éventuellement un chemin absolu comme `/login` sans paramètres. Enregistrez puis connectez. Les profils se rangent dans les dossiers, favoris et workspaces comme les autres connexions.
+
+L’onglet ouvre une fenêtre native dédiée (WebView2 sous Windows, WebKitGTK sous Linux), demande le mode privé et permet de lui rendre le focus, de la reconnecter ou de la fermer. Le bouton **Navigateur système** est une alternative explicite ; OrigamiShell ne contrôle pas cette fenêtre externe. Les identifiants sont saisis directement dans la page : aucune transmission du coffre. La navigation principale reste dans la même origine HTTPS ; les redirections vers un autre hôte, les fenêtres pop-up, téléchargements et demandes de permissions sont refusés par les gestionnaires natifs. Les pages distantes ne disposent pas des capacités de l’interface locale, et les commandes personnalisées filtrent les fenêtres appelantes. Ce n’est pas un navigateur complet ni une isolation de processus garantie.
+
+Les certificats restent vérifiés par le moteur natif. Installez une autorité de confiance adaptée à votre infrastructure ; aucun contournement de certificat n’est proposé. Les anciens équipements, SSO inter-origines et consoles nécessitant des fenêtres supplémentaires peuvent requérir le navigateur système. L’exigence post-quantique stricte bloque l’ouverture (y compris le repli), car l’échange TLS du navigateur n’est pas vérifiable par OrigamiShell. Affichage réellement intégré à l’onglet, exceptions de certificat par équipement et authentification automatique restent à réaliser. Mettre à jour tous les clients avant de synchroniser les nouveaux profils web avec Nextcloud.
+
+La compatibilité des consoles iDRAC/iLO/IPMI et la recette graphique restent à vérifier sur matériel réel.
 
 ## Installation
 

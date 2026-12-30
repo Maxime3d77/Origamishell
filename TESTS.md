@@ -1,5 +1,14 @@
 # Vérifications de l'alpha
 
+## Recette 0.8.12-alpha — Administration HTTPS
+
+- Tests JS et Rust : URL HTTPS, IPv4/IPv6, port personnalisé, chemin initial, rejet des valeurs ambiguës et des origines internes, refus des identifiants du coffre et du mode post-quantique obligatoire lors de la connexion. Les tests existants restent applicables aux profils SSH/RDP/VNC.
+- Recette native **à réaliser** sous Linux et Windows avec deux serveurs HTTPS de test et certificats approuvés : ouvrir depuis la liste, la palette et un workspace ; vérifier changement de groupe, favoris, recherche, redémarrage, modification de profil puis reconnexion.
+- Vérifier que les navigations principales de même origine (y compris les paramètres d’URL générés par le site) fonctionnent ; que les redirections vers un autre port/domaine, HTTP, schémas locaux, pop-ups, téléchargements et demandes de permissions sont refusés. Tester les certificats non approuvés, expirés et de nom incorrect ; aucune page non approuvée ne doit être acceptée automatiquement.
+- Avec des données fictives, tenter d’appeler les commandes locales (configuration, coffre, terminal, fichiers, ouverture de fenêtre, événements) depuis la page distante : aucun accès ne doit être accordé. Vérifier les restrictions après une mise à jour Tauri, et que les fenêtres main/éditeur restent fonctionnelles.
+- Fermer la fenêtre par le système, fermer/reconnecter l’onglet pendant une ouverture, ouvrir deux profils web en parallèle puis quitter l’application. Vérifier l’absence de fenêtre orpheline, de réutilisation des événements et de transmission d’identifiants. Contrôler le navigateur système uniquement après une action explicite et le refus du mode PQ obligatoire dans les deux modes.
+- Tester la compatibilité des consoles HTML5 de différents matériels iDRAC/iLO/IPMI. Les consoles utilisant une redirection externe, des pop-ups ou téléchargements sont hors du périmètre de cette version.
+
 ## Recette 0.8.11-alpha
 - SCP : ouvrir deux sessions SSH de recette, parcourir un dossier sur A, sélectionner un fichier, fermer le dialogue, ouvrir sur B ; provoquer un échec de navigation et vérifier qu'aucune sélection de A ne subsiste. Aucun ajout à la file depuis un panneau non confirmé.
 - Retarder une réponse de listage ou changer rapidement de dossier : une réponse ancienne ne remplace jamais le dernier dossier demandé. Modifier le chemin sans cliquer sur Ouvrir : les sélections et actions de destination sont neutralisées.

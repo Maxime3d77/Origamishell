@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.12-alpha
+- Nouveau profil HTTPS pour les interfaces d’administration (iDRAC, iLO, IPMI, Proxmox, TrueNAS…). Adresse, port et chemin initial enregistrables ; favoris, recherche et workspaces.
+- Navigateur natif en fenêtre dédiée, contrôlé depuis un onglet : ouverture, focus, reconnexion, fermeture et repli explicite vers le navigateur système.
+- Navigation principale limitée à l’origine HTTPS configurée, refus des pop-ups, téléchargements et demandes de permissions ; commandes et capacités OrigamiShell non accessibles au navigateur distant.
+- Vérification TLS native conservée, aucun accès au coffre ni injection des identifiants. Le mode post-quantique obligatoire est refusé pour ce protocole. Affichage dans l’onglet, exceptions de certificat et connexion automatique restent à réaliser.
+
 ## 0.8.11-alpha
 - SCP : glisser-déposer natif depuis l’explorateur Linux/Windows vers la file du panneau distant, sans lancer un transfert avant confirmation.
 - Navigation SCP isolée par session SSH authentifiée : les anciennes sélections, réponses tardives et destinations non confirmées sont refusées. Une reconnexion exige la réouverture du dialogue.

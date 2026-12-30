@@ -4,6 +4,7 @@ use origamishell_core::{Config, SessionRequest, Sessions, TerminalEvent, remote,
 use tauri::{ipc::Channel, Manager, State};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use origamishell_core::vault::{Vault, VaultStatus, Secret, SecretInfo};
+mod admin_web;
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all="camelCase")]
@@ -522,7 +523,15 @@ fn main() {
             app.manage(AppState { editors: Mutex::new(HashMap::new()), sessions: Sessions::default(), rdp: rdp::RdpSessions::default(), vnc: origamishell_core::vnc::Sessions::default(), config_path, config_lock, backup, vault, transfers: Mutex::new(HashMap::new()), update_lock: Arc::new(Mutex::new(())), update_restart_path: Arc::new(Mutex::new(None)), pending_restore: Arc::new(Mutex::new(None)), cloud_login: Arc::new(Mutex::new(None)) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, ssh_replace_host_key, dependency_status, vnc_engine, vnc_open, vnc_viewport, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_send_shortcut, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, scp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart])
+        .invoke_handler({
+            let handler=tauri::generate_handler![load_config, save_config, session_open, session_auth_reply, session_write, session_resize, session_close, ssh_replace_host_key, dependency_status, vnc_engine, vnc_open, vnc_viewport, vnc_close, rdp_engine, rdp_open, rdp_viewport, rdp_send_shortcut, rdp_close, vault_status, vault_create, vault_unlock, vault_remember, vault_lock, vault_list, vault_put, vault_remove, vault_reveal, vault_key_passphrase, vault_insert_password, local_list, local_drop_entries, sftp_check_upload, local_mkdir, transfer_cancel, sftp_transfer, scp_transfer, sftp_list, sftp_download, sftp_upload, sftp_mkdir, sftp_create_file, editor_open, editor_context, sftp_remove, sftp_rename, cloud_login_start, cloud_login_poll, cloud_login_cancel, cloud_sync, cloud_sync_auto, cloud_sync_remember, cloud_backup_folder, cloud_backup_status, cloud_list_versions, cloud_prepare_restore_file, cloud_backup, cloud_prepare_restore, cloud_apply_restore, cloud_forget, sftp_read_text, sftp_save_text, remote_exec, remote_monitor, autostart_status, autostart_set, update_check, update_apply, update_open_deb, update_open_windows, update_restart, admin_web::web_open, admin_web::web_focus, admin_web::web_close, admin_web::web_external];
+            move |invoke:tauri::ipc::Invoke| {
+                if !origamishell_core::web_target::trusted_app_label(invoke.message.webview_ref().label()){
+                    return false;
+                }
+                handler(invoke)
+            }
+        })
         .on_window_event(|window, event| {
             let state=window.state::<AppState>();
             if window.label().starts_with("editor-"){
@@ -533,7 +542,7 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested{api,..}=event{
                 if let Ok(editors)=state.editors.lock(){if let Some(label)=editors.keys().next(){api.prevent_close();if let Some(editor)=window.app_handle().get_webview_window(label){let _=editor.set_focus();}return;}}
             }
-            if matches!(event, tauri::WindowEvent::Destroyed) { state.sessions.close_all(); state.rdp.close_all(); state.vnc.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
+            if matches!(event, tauri::WindowEvent::Destroyed) { admin_web::close_all(window.app_handle()); state.sessions.close_all(); state.rdp.close_all(); state.vnc.close_all(); if let Ok(map)=state.transfers.lock(){for flag in map.values(){flag.store(true,Ordering::Relaxed);}} if let Ok(mut v)=state.vault.lock(){v.lock();}; }
         })
         .run(tauri::generate_context!())
         .expect("OrigamiShell: lancement impossible");
