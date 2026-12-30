@@ -34,6 +34,19 @@ pub fn target(host:&Host)->Result<Url>{
 pub fn allows_navigation(initial:&Url,next:&Url)->bool{
     next.scheme()=="https"&&next.username().is_empty()&&next.password().is_none()&&initial.origin()==next.origin()
 }
+/// Physical bounds relative to the main window client. Coordinates from the
+/// trusted UI are clamped to the native client size; hidden/empty panes never
+/// leave a live browser overlay on local controls.
+#[derive(Clone,Copy,Debug,serde::Deserialize,PartialEq,Eq)]
+pub struct Viewport{pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub visible:bool}
+impl Viewport{
+    pub fn clipped(self,client_width:u32,client_height:u32)->Option<(i32,i32,u32,u32)>{
+        if !self.visible||self.x<0||self.y<0||self.width<8||self.height<8||self.width>32768||self.height>32768{return None}
+        let width=self.width.min(client_width.saturating_sub(self.x as u32));
+        let height=self.height.min(client_height.saturating_sub(self.y as u32));
+        (width>=8&&height>=8).then_some((self.x,self.y,width,height))
+    }
+}
 // This handler gates custom commands independently of Tauri capabilities.
 pub fn trusted_app_label(label:&str)->bool{
     label=="main"||label.starts_with("editor-")
@@ -71,6 +84,23 @@ mod tests{
         h.credential_id="secret".into();assert!(h.validate().is_err());h.credential_id.clear();
         h.username="admin".into();assert!(h.validate().is_err());h.username.clear();
         h.quantum_policy="require".into();assert!(h.validate().is_ok());assert!(target(&h).is_err());
+    }
+    #[test]fn native_viewport_clips_or_hides(){
+        let rect=Viewport{x:100,y:80,width:900,height:600,visible:true};
+        assert_eq!(rect.clipped(800,500),Some((100,80,700,420)));
+        assert_eq!(Viewport{visible:false,..rect}.clipped(800,500),None);
+        assert_eq!(Viewport{x:-1,..rect}.clipped(800,500),None);
+        assert_eq!(Viewport{x:800,..rect}.clipped(800,500),None);
+        assert_eq!(Viewport{width:7,..rect}.clipped(800,500),None);
+        assert_eq!(Viewport{height:u32::MAX,..rect}.clipped(800,500),None);
+    }
+    #[test]fn embedded_is_opt_in_and_old_profiles_stay_separate(){
+        let mut h:Host=serde_json::from_value(serde_json::json!({"id":"web","name":"iLO","address":"ilo.example.org","username":"","port":443,"protocol":"web"})).unwrap();
+        assert!(!h.web_embedded);
+        assert!(serde_json::to_value(&h).unwrap().get("web_embedded").is_none());
+        h.web_embedded=true;assert!(h.validate().is_ok());
+        let encoded=serde_json::to_value(&h).unwrap();assert_eq!(encoded["web_embedded"],true);
+        h.protocol="ssh".into();h.username="root".into();assert!(h.validate().is_err());
     }
     #[test]fn no_web_ipc(){
         assert!(!trusted_app_label("admin-web-123"));assert!(trusted_app_label("main"));assert!(trusted_app_label("editor-123"));

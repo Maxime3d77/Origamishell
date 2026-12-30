@@ -32,3 +32,27 @@ test('web cannot use a vault account, SSH key, username or tmux; strict PQ fails
   assert.equal(validateHost({id:'ssh',name:'SSH',address:'server',port:22,username:'root'}),'');
   assert.ok(validateHost({...host,protocol:'unknown'}));
 });
+
+import {webViewport,webPaneVisible} from '../src/web-profile.js';
+test('web embedding is opt-in and rejected on other protocols',()=>{
+  assert.equal(validateHost(host),'');
+  assert.equal(validateHost({...host,web_embedded:true}),'');
+  assert.ok(validateHost({...host,web_embedded:'true'}));
+  assert.ok(validateHost({...host,protocol:'ssh',username:'root',web_embedded:true}));
+});
+test('native web view is confined to the pane under DPI scaling and split layout',()=>{
+  const rect={left:300,top:100,right:900,bottom:600},ext={width:800,height:500};
+  assert.deepEqual(webViewport(rect,1.5,ext,true),{x:455,y:155,width:745,height:595,visible:true});
+  for(const [r,scale,v,visible] of [[rect,1,ext,false],[{...rect,right:301},1,ext,true],[rect,0,ext,true],[{...rect,left:NaN},1,ext,true],[rect,1,{width:0,height:500},true]]){
+    assert.equal(webViewport(r,scale,v,visible).visible,false);
+  }
+  const split=webViewport({left:500,top:100,right:800,bottom:500},1,ext,true);
+  assert.deepEqual(split,{x:503,y:103,width:294,height:394,visible:true});
+});
+test('browser is hidden for dialogs, menus, hidden tabs, drag or teardown',()=>{
+  assert.equal(webPaneVisible({running:true}),true);
+  for(const flag of ['panelHidden','documentHidden','dialogOpen','menuOpen','dragging','closing','restarting']){
+    assert.equal(webPaneVisible({running:true,[flag]:true}),false,flag);
+  }
+  assert.equal(webPaneVisible({running:false}),false);
+});
