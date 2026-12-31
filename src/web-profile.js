@@ -9,8 +9,25 @@ export function webProfileUrl(host){
   url.pathname=path||'/';
   return url.href;
 }
+// A stored exception is canonical, not a wildcard or a trust-on-first-use.
+export function validCertificateSha256(value){
+  return typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+}
+export function normalizeCertificateSha256(value){
+  const text=value.trim();
+  if(!text)return '';
+  if(/^[a-fA-F0-9]{64}$/.test(text))return text.toLowerCase();
+  if(/^(?:[a-fA-F0-9]{2}:){31}[a-fA-F0-9]{2}$/.test(text))return text.replaceAll(':','').toLowerCase();
+  throw Error('Empreinte SHA-256 attendue : 64 caractères hexadécimaux (avec ou sans deux-points).');
+}
+export function certificateExceptionNeedsConfirmation(previous,next){
+  if(!next.web_certificate_sha256)return false;
+  if(previous?.protocol!=='web'||previous.web_certificate_sha256!==next.web_certificate_sha256)return true;
+  return new URL(webProfileUrl(previous)).origin!==new URL(webProfileUrl(next)).origin;
+}
 export function webProfileConnectable(host){
   if(host.protocol!=='web')throw Error('Profil d’administration web requis.');
+  if(host.web_certificate_sha256!==undefined&&host.web_certificate_sha256!==''&&!validCertificateSha256(host.web_certificate_sha256))throw Error('Empreinte de certificat HTTPS invalide.');
   if(host.quantum_policy==='require')throw Error('Le navigateur ne permet pas de vérifier un échange post-quantique obligatoire.');
   return webProfileUrl(host);
 }

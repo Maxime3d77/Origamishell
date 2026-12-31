@@ -35,6 +35,7 @@ pub struct Host {
     #[serde(default,skip_serializing_if="vnc::Options::is_default")] pub vnc: vnc::Options,
     #[serde(default,skip_serializing_if="String::is_empty")] pub web_path: String,
     #[serde(default,skip_serializing_if="is_false")] pub web_embedded: bool,
+    #[serde(default,skip_serializing_if="String::is_empty")] pub web_certificate_sha256: String,
     #[serde(default)] pub icon: String,
     #[serde(default)] pub tmux: bool,
     #[serde(default="default_quantum_policy")] pub quantum_policy:String,
@@ -49,6 +50,9 @@ impl Host {
         if !quantum::valid_policy(&self.quantum_policy){return Err("Politique post-quantique invalide".into())}
         if !matches!(self.protocol.as_str(), "ssh" | "rdp" | "vnc" | "web") { return Err("Protocole invalide".into()); }
         if self.protocol!="web" && self.web_embedded {return Err("Mode web intégré réservé aux profils HTTPS.".into())}
+        if !self.web_certificate_sha256.is_empty() && (self.protocol!="web" || !web_target::valid_certificate_sha256(&self.web_certificate_sha256)) {
+            return Err("Empreinte de certificat HTTPS invalide (SHA-256, 64 caractères hexadécimaux minuscules).".into())
+        }
         if self.protocol=="web" {
             if !self.username.is_empty()||!self.identity.is_empty()||!self.credential_id.is_empty()||self.tmux{return Err("Web : saisie des identifiants dans le navigateur uniquement.".into())}
             web_target::https_target(&self.address,self.port,&self.web_path)?;
@@ -361,7 +365,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(),web_embedded:false, icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(),web_embedded:false,web_certificate_sha256:String::new(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
     }
     #[test] fn tmux_name_is_stable_and_shell_safe() {
         let cmd=tmux_command("host'; rm -rf /");

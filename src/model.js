@@ -1,4 +1,4 @@
-import {webProfileUrl} from './web-profile.js';
+import {webProfileUrl,validCertificateSha256} from './web-profile.js';
 // Original palettes, shared by the shell, terminal, theme gallery and semantic colors.
 const makeTheme=(label,background,foreground,cursor,selectionBackground,ansi)=>({
   label,background,foreground,cursor,selectionBackground,
@@ -63,6 +63,7 @@ export function validateHost(host) {
   if(!['ssh','rdp','vnc','web'].includes(host.protocol??'ssh'))return 'Protocole invalide.';
   if(host.web_embedded!==undefined&&typeof host.web_embedded!=='boolean')return 'Mode web intégré invalide.';
   if(host.web_embedded&&host.protocol!=='web')return 'Mode web intégré réservé aux profils HTTPS.';
+  if(host.web_certificate_sha256!==undefined&&host.web_certificate_sha256!==''&&(host.protocol!=='web'||!validCertificateSha256(host.web_certificate_sha256)))return 'Empreinte de certificat HTTPS invalide.';
   if(host.protocol==='web'){
     if(host.username||host.identity||host.credential_id||host.tmux)return 'Web : saisie des identifiants dans le navigateur uniquement.';
     try{webProfileUrl(host);}catch(e){return String(e.message||e);}

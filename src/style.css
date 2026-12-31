@@ -222,3 +222,5 @@ body.resizing{cursor:col-resize;user-select:none}
 
 /* Native HTTPS view occupies only this body; origin and controls stay local. */
 .web-status-strip{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface2);min-width:0;font-size:12px;flex-shrink:0}.web-address{font-family:monospace;color:var(--text);max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.web-status{flex:1;min-width:0;color:var(--muted);overflow-wrap:anywhere;text-align:right}.web-body{position:relative;min-height:0;min-width:0}
+
+.certificate-fingerprint{font-family:monospace}.certificate-copy{font-size:11px;white-space:nowrap;flex-shrink:0}.certificate-copy[hidden]{display:none}

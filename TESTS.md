@@ -1,5 +1,13 @@
 # Vérifications de l'alpha
 
+## Recette 0.8.14-alpha — Exceptions TLS HTTPS
+
+- Tests JS/Rust : valeur absente = mode strict, empreinte SHA-256 canonique, normalisation des formats saisis, rejet des valeurs invalides et des autres protocoles, confirmation si empreinte/origine changée, SHA-256 du DER, refus d’une autre empreinte ou origine lors d’une erreur TLS.
+- Recette native **à réaliser** en fenêtre et onglet, sous Linux et Windows : ouvrir un site avec certificat valide et vérifier le comportement inchangé ; ouvrir un serveur de recette auto-signé sans exception (refus + empreinte dans l’onglet local) ; copier et comparer l’empreinte au certificat de laboratoire ; enregistrer l’empreinte confirmée, reconnecter et vérifier chargement des pages et des ressources.
+- Modifier le certificat du serveur non reconnu, le port ou l’hôte ; vérifier le refus de l’empreinte différente, la confirmation lors du changement de profil et l’absence de contournement pour un autre certificat. Ouvrir en parallèle un profil strict vers le même hôte et vérifier qu’il reste bloqué. Effacer l’empreinte, reconnecter, fermer/réouvrir l’application ; vérifier que la confiance temporaire ne fuit pas entre vues, y compris vers la webview locale.
+- Vérifier le refus des redirections hors origine, la non-transmission du coffre et l’absence d’exception dans le navigateur système ; aucun changement du magasin système. Vérifier la défaillance fermée si le contexte privé, les API natives ou le gestionnaire TLS sont indisponibles.
+- Les caches natifs de dérogation ont une portée certificat + hôte dans une session, y compris potentiellement des sous-ressources sur un autre port du même hôte ; ils ne constituent pas une politique de filtrage réseau complète ni un épinglage des certificats PKI valides. Vérifier également l’absence de boucles de rechargement WebKitGTK et le nettoyage des dossiers temporaires Windows après fermeture.
+
 ## Recette 0.8.13-alpha — Mode HTTPS intégré expérimental
 
 - Tests Rust/JS : anciens profils toujours en fenêtre séparée, opt-in HTTPS uniquement, limitation du rectangle natif à la taille du client, invalidation des rectangles masqués/vides/hors limites, coordonnées physiques en haute densité, visibilité en fonction des menus/dialogues/onglets.
