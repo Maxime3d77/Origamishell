@@ -25,7 +25,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     </section>`;
   }
   file.insertAdjacentHTML('beforeend',`<div class="transfer-grid">${paneMarkup('local','Local','Cet ordinateur')}<div class="transfer-arrows"><button id="sftp-upload-selected" class="transfer-arrow" title="Envoyer les éléments sélectionnés" aria-label="Envoyer la sélection">→</button><button id="sftp-download-selected" class="transfer-arrow" title="Télécharger les éléments sélectionnés" aria-label="Télécharger la sélection">←</button></div>${paneMarkup('remote','Distant','Serveur SSH')}</div>
-    <div class="transfer-actions"><button id="sftp-upload" class="secondary-btn">Choisir des fichiers…</button><label class="setting-check"><input id="sftp-resume" type="checkbox"> Reprendre les fichiers partiels</label><span>Glissez les éléments entre panneaux, ou déposez des fichiers et dossiers du bureau dans le panneau distant.</span><span id="sftp-status" role="status"></span></div>
+    <div class="transfer-actions"><button id="sftp-upload" class="secondary-btn">Choisir des fichiers…</button><label class="setting-check"><input id="sftp-resume" type="checkbox"> Reprendre fichiers et dossiers partiels</label><span>Glissez les éléments entre panneaux, ou déposez des fichiers et dossiers du bureau dans le panneau distant (sans reprise).</span><span id="sftp-status" role="status"></span></div>
     <div id="sftp-error" class="form-error remote-message" role="alert"></div>
     <section id="transfer-panel" class="transfer-panel" hidden><div class="transfer-head"><div><strong id="transfer-title">Transferts</strong><small id="transfer-detail"></small></div><button id="transfer-cancel" class="secondary-btn">Annuler</button></div><progress id="transfer-progress" max="100"></progress><div id="transfer-jobs" class="transfer-jobs"></div></section>
     <div id="sftp-context" class="file-context" role="menu" hidden></div>
@@ -206,8 +206,7 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
     if(!isAbsolute(side==='local'?'remote':'local',target)){notify('Sélectionnez un dossier de destination valide.',true);return;}
     const direction=side==='local'?'upload':'download';
     const resume=!nativeDrop&&f('#sftp-resume').checked;
-    if(resume&&items.some(e=>e.kind==='directory')){notify('La reprise concerne uniquement les fichiers individuels.',true);return;}
-    if(!confirm((direction==='upload'?'Envoyer':'Télécharger')+' '+items.length+' élément(s) vers '+target+' ?\n'+(direction==='upload'?'Connexion SSH : '+file.querySelector('.dialog-head p').textContent+' (droits du compte de connexion, sans sudo).\n':'')+(resume?'Reprise : chaque destination doit déjà exister et correspondre exactement au préfixe de la source. Aucun écrasement.':'Les fichiers existants ne sont pas écrasés. Les liens symboliques sont refusés.')))return;
+    if(!confirm((direction==='upload'?'Envoyer':'Télécharger')+' '+items.length+' élément(s) vers '+target+' ?\n'+(direction==='upload'?'Connexion SSH : '+file.querySelector('.dialog-head p').textContent+' (droits du compte de connexion, sans sudo).\n':'')+(resume?'Reprise vérifiée : les fichiers identiques sont conservés, les préfixes valides complétés et les éléments absents créés. Un conflit ou un élément supplémentaire dans un dossier bloque sa reprise. Ne modifiez pas les fichiers pendant le transfert.':'Les fichiers existants ne sont pas écrasés. Les liens symboliques sont refusés.')))return;
     op(async()=>{if(direction==='upload'&&!resume){f('#sftp-status').textContent='Vérification du droit d’écriture…';await invoke('sftp_check_upload',{...args(),path:target});}await runQueue(direction,items,target,resume);});
     f('#sftp-resume').checked=false;
   }
@@ -223,12 +222,12 @@ export function mountRemoteTools({activeTab,allTabs,notify,isDesktop}){
       const progress=new Channel();const since=performance.now();
       progress.onmessage=p=>{
         if(activeTransfer!==transferId)return;
-        if(p.phase==='verifying'||p.phase==='validating'){f('#transfer-progress').value=p.totalBytes?100*p.bytes/p.totalBytes:0;f('#transfer-detail').textContent=(p.phase==='verifying'?'Vérification du préfixe : ':'Vérification SHA-256 finale : ')+fmt(p.bytes)+' / '+fmt(p.totalBytes);return;}
+        if(['preflight','verifying','validating'].includes(p.phase)){f('#transfer-progress').value=p.totalBytes?100*p.bytes/p.totalBytes:0;f('#transfer-detail').textContent=({preflight:'Contrôle avant toute écriture',verifying:'Vérification du préfixe',validating:'Vérification finale'}[p.phase])+' · '+fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+p.current;return;}
         if(p.phase==='planning'){f('#transfer-detail').textContent='Analyse de '+p.current;return;}
         const percent=p.totalBytes?100*p.bytes/p.totalBytes:100*p.done/Math.max(1,p.totalItems);
         f('#transfer-progress').value=Math.min(100,Math.max(0,percent));
         const elapsed=Math.max(.15,(performance.now()-since)/1000);
-        f('#transfer-detail').textContent=fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+p.done+'/'+p.totalItems+' éléments · '+fmt(p.bytes/elapsed)+'/s · '+p.current;
+        f('#transfer-detail').textContent=fmt(p.bytes)+' / '+fmt(p.totalBytes)+' · '+p.done+'/'+p.totalItems+' éléments · '+(resume?'reprise vérifiée · ':fmt(p.bytes/elapsed)+'/s · ')+p.current;
       };
       try{
         const result=await invoke('sftp_transfer',{...args(),transferId,direction,source:item.path,dest:join(target,item.name),resume,progress});

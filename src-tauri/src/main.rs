@@ -198,7 +198,7 @@ async fn sftp_transfer(state:State<'_,AppState>,session_id:String,transfer_id:St
         let result=tokio::select! {
             r=tokio::time::timeout(Duration::from_secs(3600),async {
                 let emit=|event|{if progress.send(event).is_err(){flag.store(true,Ordering::Relaxed)}};
-                if resume.unwrap_or(false){transfer::resume_file(&conn.client,direction,&source,&dest,&flag,emit).await}
+                if resume.unwrap_or(false){transfer::resume_transfer(&conn.client,direction,&source,&dest,&flag,emit).await}
                 else{transfer::transfer(&conn.client,direction,&source,&dest,&flag,emit).await}
             })=>r.unwrap_or_else(|_|Err("Délai de transfert dépassé ; vérifiez les éléments partiels.".into())),
             _=async{while !flag.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(250)).await;}}=>Err("Transfert annulé ; vérifiez les éléments partiels.".into()),
