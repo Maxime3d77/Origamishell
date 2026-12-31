@@ -47,7 +47,7 @@ OrigamiShell réunit vos connexions SSH, transferts SFTP, bureaux distants et ou
 ### Nouveautés de la branche 0.8.0-alpha
 
 - **Synchronisation Nextcloud bidirectionnelle à la demande :** connexions, workspaces, snippets, thèmes personnalisés et comptes du coffre. Phrase de synchronisation distincte, chiffrement avant envoi, contrôle des versions WebDAV par ETag, choix explicite en cas de conflit. Les autorisations Nextcloud et chemins propres à chaque appareil ne sont pas partagés.
-- **Reprise SFTP :** sélectionnez le fichier source et activez « Reprendre les fichiers partiels ». Le fichier de destination doit exister ; comparaison octet par octet du préfixe, ajout sans troncature, contrôle final SHA-256. Envoi et téléchargement de fichiers individuels, pas encore de reprise récursive automatique.
+- **Reprise SFTP :** sélectionnez les fichiers ou dossiers source et activez « Reprendre fichiers et dossiers partiels ». Envoi et téléchargement récursifs : inventaire et comparaison de tous les préfixes existants avant la première écriture de chaque élément sélectionné ; fichiers complets identiques conservés, partiels complétés sans troncature (contrôle SHA-256), absents créés exclusivement et relus. Un type incompatible, lien, préfixe divergent, fichier trop grand ou élément supplémentaire dans un dossier bloque sa reprise. Aucun élément supprimé ou écrasé. Les octets affichés incluent ceux déjà présents et vérifiés ; le dépôt natif depuis le bureau reste un transfert sans reprise. Ne modifiez pas les arborescences pendant le transfert : SFTP ne fournit pas de verrouillage transactionnel contre les modifications concurrentes.
 - **VNC :** profils, connexion, onglet de contrôle, reconnexion et fermeture via TigerVNC en fenêtre séparée. VNC distant requiert un serveur TLS avec certificat ; VncAuth classique est limité aux adresses de bouclage (par exemple derrière un tunnel SSH). Saisie dans le viewer, pas d'injection du coffre ni de rendu VNC intégré à l'onglet.
 
 Ces nouveautés doivent passer la recette CI et les essais sur des serveurs réels avant un usage professionnel.
@@ -65,7 +65,7 @@ Ces nouveautés doivent passer la recette CI et les essais sur des serveurs rée
 
 ### Fonctionnalités actuelles de la branche 0.8.x
 
-- SCP récursif bidirectionnel, explorateur à deux panneaux, file de transferts et glisser-déposer entre panneaux ; aucune reprise automatique des fichiers ou dossiers partiels.
+- SCP récursif bidirectionnel, explorateur à deux panneaux, file de transferts et glisser-déposer entre panneaux ; reprise SFTP explicite et vérifiée des fichiers et dossiers partiels (pas de reprise SCP).
 - TigerVNC et OpenSSH privés inclus dans l'installateur Windows ; validation de présence, installation, mise à niveau, réparation et désinstallation en CI.
 - RDP : récupération du focus clavier FreeRDP sous Linux X11/XWayland, affichage de la fenêtre native Windows et mode séparé de secours.
 - 0.8.11-alpha : dépôt natif depuis l'explorateur vers la file SCP et isolation de la navigation et des sélections par connexion SSH. La recette graphique sur Linux et Windows reste nécessaire.
@@ -219,7 +219,7 @@ Sous Linux, l’intégration exige X11/XWayland et la prise en charge du gestion
 Ouvrez une session SSH et cliquez sur **Transfert SCP** dans sa barre d’outils. Parcourez les deux panneaux, sélectionnez des fichiers ou dossiers puis ajoutez-les à la file à l’aide des flèches ou du glisser-déposer. Vous pouvez aussi déposer des éléments de l’explorateur de votre poste dans le panneau distant. Vérifiez la file, puis cliquez sur **Exécuter la file** et confirmez. Pour un transfert direct, renseignez les chemins absolus complets et utilisez **Transférer**. C’est le protocole SCP historique (`scp -t` / `scp -f` côté serveur), pas le mode SCP moderne utilisant SFTP. Il est donc utilisable même si le sous-système SFTP est désactivé, lorsque l'exécution distante est autorisée.
 
 - Le canal natif SSH ou le socket ControlMaster est réutilisé ; le mode OpenSSH Windows avancé applique les mêmes restrictions d’authentification et de vérification d’hôte.
-- Fichiers réguliers et répertoires récursifs, maximum 1 Tio par transfert, 10 000 éléments et profondeur 64 pour un dossier, délai maximal d’une heure. Les liens symboliques et fichiers spéciaux sont exclus. Pas de reprise SCP ; la reprise SFTP de fichiers individuels reste disponible.
+- Fichiers réguliers et répertoires récursifs, maximum 1 Tio par transfert, 10 000 éléments et profondeur 64 pour un dossier, délai maximal d’une heure. Les liens symboliques et fichiers spéciaux sont exclus. Pas de reprise SCP ; la reprise SFTP des fichiers et dossiers est disponible.
 - La navigation est liée à une connexion SSH authentifiée. Si la connexion change, fermez puis rouvrez le dialogue. Une destination doit être confirmée par une navigation réussie avant un ajout depuis les panneaux ou un dépôt natif.
 - La copie de dossiers crée progressivement les dossiers et publie les fichiers un à un : un échec peut laisser des éléments déjà transférés. Vérifiez-les avant une nouvelle tentative ; aucun écrasement automatique.
 - Envoi : dossier de staging privé et publication sans écrasement par lien physique atomique (OpenSSH scp, shell POSIX et GNU coreutils `mktemp`, `stat`, `ln -T`, système de fichiers compatible). Téléchargement : validation de l’en-tête et du nom attendu, fichier temporaire local puis publication sans écrasement.
@@ -268,7 +268,7 @@ Installez au préalable Node.js et Rust stables ainsi que les dépendances de co
 
 ### Feuille de route
 
-- Stabiliser la synchronisation Nextcloud automatique, la reprise SFTP, le glisser-déposer natif et la fusion granulaire.
+- Stabiliser la synchronisation Nextcloud automatique, le glisser-déposer natif et la fusion granulaire.
 - Stabiliser le VNC intégré et qualifier les transferts SCP récursifs sur des serveurs réels.
 - Ajouter tunnels SSH graphiques, bastions, intégrations FIDO2 et import de profils.
 - Valider les connexions réelles sur Linux/Windows, signer les distributions et faire auditer le coffre.
