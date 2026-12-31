@@ -1,4 +1,4 @@
-//! On-demand, encrypted bidirectional Nextcloud sync. Separate from snapshots.
+//! On-demand and scheduled encrypted bidirectional Nextcloud sync. Separate from snapshots.
 //! A strong ETag is required for compare-and-swap; conflicts never resolve silently.
 use crate::{cloud::{self,SavedCredential},err,load_config,vault::{Vault,MAX_BACKUP},Result};
 use serde::{Deserialize,Serialize};
@@ -58,7 +58,7 @@ fn save_baseline(path:&Path,c:&SavedCredential,stamp:String,etag:String)->Result
     Ok(())
 }
 #[derive(Debug,PartialEq)]
-enum Action{Push,Pull,Equal,Conflict}
+enum Action{Push,Pull,Equal,Conflict,Deferred}
 fn decide(same:bool,empty:bool,stamp:&str,etag:Option<&str>,base:Option<&Baseline>)->Action{
     if same{return Action::Equal}
     match (etag,base){
@@ -70,13 +70,18 @@ fn decide(same:bool,empty:bool,stamp:&str,etag:Option<&str>,base:Option<&Baselin
         _=>Action::Conflict
     }
 }
+fn restrict_pull(action:Action,allow_pull:bool)->Action{
+    if action==Action::Pull&&!allow_pull{Action::Deferred}else{action}
+}
 pub fn run(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String,phrase:String,resolution:Option<Resolution>)->Result<SyncResult>{
-    run_impl(config_path,lock,vault,password,phrase,resolution,false)
+    run_impl(config_path,lock,vault,password,phrase,resolution,false,true)
 }
-pub fn run_automatic(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>)->Result<SyncResult>{
-    run_impl(config_path,lock,vault,String::new(),String::new(),None,true)
+/// Background passes may compare and publish snapshots, but never replace the
+/// local configuration or lock the vault. A foreground pass must compare again.
+pub fn run_automatic(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,allow_pull:bool)->Result<SyncResult>{
+    run_impl(config_path,lock,vault,String::new(),String::new(),None,true,allow_pull)
 }
-fn run_impl(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String,phrase:String,resolution:Option<Resolution>,automatic:bool)->Result<SyncResult>{
+fn run_impl(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:String,phrase:String,resolution:Option<Resolution>,automatic:bool,allow_pull:bool)->Result<SyncResult>{
     let mut phrase=Zeroizing::new(phrase);let password=Zeroizing::new(password);
     let (credential,local,stamp,empty)={
         let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
@@ -114,30 +119,54 @@ fn run_impl(config_path:&Path,lock:&Mutex<()>,vault:&Mutex<Vault>,password:Strin
         }
     }
     if action==Action::Conflict{return Ok(SyncResult{state:"conflict".into(),message:if remote.is_some(){"Les deux postes ont des données différentes ou ont changé depuis la dernière synchronisation. Choisissez la version à conserver."}else{"La version distante a disparu. Confirmez sa recréation depuis ce poste."}.into(),local_stamp:stamp,remote_etag:remote_etag.into(),recovery:None})}
-    // Check the local revision and the selected account again before applying anything.
-    let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
-    if (automatic&&config.cloud_sync_minutes==0)||config.cloud_mode!="nextcloud"||cloud::normalize_url(&config.cloud_url)?!=credential.url||config.cloud_username!=credential.username||config.cloud_quantum_required!=credential.quantum_required{return Err("Destination modifiée ; synchronisation annulée.".into())}
-    let mut v=vault.lock().map_err(err)?;
-    if v.sync_capture_with_touch(&config,!automatic)?.1!=stamp{return Err("Des modifications locales sont intervenues ; relancez la synchronisation.".into())}
+    action=restrict_pull(action,allow_pull);
+    if action==Action::Deferred{
+        return Ok(SyncResult{state:"deferred".into(),message:"Mise à jour Nextcloud disponible : réception différée jusqu’à la fermeture des sessions et dialogues.".into(),local_stamp:stamp,remote_etag:remote_etag.into(),recovery:None});
+    }
+    // Prepare network operations outside of the local config/vault locks.
+    // A background push must not block opening sessions or saving local edits.
+    let encrypted=if action==Action::Push{Some(Vault::sync_encrypt(&local,&phrase)?)}else{None};
+    let pull_head=if action==Action::Pull{
+        let head=get(&credential)?.ok_or("Version distante disparue.")?;
+        if head.etag!=remote_etag||head.bytes!=remote.as_ref().ok_or("Version distante absente")?.bytes{return Err("Version distante modifiée ; relancez la comparaison.".into())}
+        Some(head)
+    }else{None};
+    // Recheck local revision, destination and authorization before any mutation.
+    // For pushes, remember exactly the snapshot published, not a later edit.
+    // A change during PUT remains a local change for the next comparison.
+    let applied={
+        let _lock=lock.lock().map_err(err)?;let config=load_config(config_path)?;
+        if (automatic&&config.cloud_sync_minutes==0)||config.cloud_mode!="nextcloud"||cloud::normalize_url(&config.cloud_url)?!=credential.url||config.cloud_username!=credential.username||config.cloud_quantum_required!=credential.quantum_required{return Err("Destination modifiée ; synchronisation annulée.".into())}
+        let mut v=vault.lock().map_err(err)?;
+        if v.sync_capture_with_touch(&config,!automatic)?.1!=stamp{return Err("Des modifications locales sont intervenues ; relancez la synchronisation.".into())}
+        if automatic{
+            if v.sync_phrase(&credential.url,&credential.username)?.as_str()!=phrase.as_str()||
+                v.nextcloud_password_with_touch(&credential.url,&credential.username,false)?.as_str()!=credential.password.as_str(){
+                return Err("Autorisation modifiée ; synchronisation annulée.".into())
+            }
+        }
+        if action==Action::Pull{
+            // The local replacement is performed only while the UI is reserved
+            // for a foreground pass, with the local revision still unchanged.
+            let (new_stamp,previous)=v.sync_apply_with_touch(config_path,&config,decrypted.as_ref().ok_or("Contenu distant absent")?,!automatic)?;
+            Some((new_stamp,previous))
+        }else{None}
+    };
     let (new_stamp,etag,state,message)=match action{
         Action::Equal=>(stamp,remote_etag.to_owned(),"equal","Données identiques : rien à transférer."),
         Action::Push=>{
-            // Publish a fresh authenticated envelope; verify exact bytes after CAS.
-            let encrypted=Vault::sync_encrypt(&local,&phrase)?;
+            let encrypted=encrypted.ok_or("Contenu local absent")?;
             put(&credential,NAME,&encrypted,remote.as_ref().map(|h|h.etag.as_str()))?;
             let head=get(&credential)?.ok_or("Version publiée introuvable ; relancez la comparaison.")?;
             if head.bytes!=encrypted{return Err("Version distante modifiée après l’envoi ; relancez la comparaison.".into())}
             (stamp,head.etag,"pushed","Données locales chiffrées envoyées sur Nextcloud.")
         }
         Action::Pull=>{
-            // Re-read to avoid applying a stale resolution.
-            let head=get(&credential)?.ok_or("Version distante disparue.")?;
-            if head.etag!=remote_etag||head.bytes!=remote.as_ref().ok_or("Version distante absente")?.bytes{return Err("Version distante modifiée ; relancez la comparaison.".into())}
-            let (new_stamp,previous)=v.sync_apply_with_touch(config_path,&config,decrypted.as_ref().ok_or("Contenu distant absent")?,!automatic)?;
+            let (new_stamp,previous)=applied.ok_or("Application locale non effectuée")?;
             recovery=Some(previous.to_string_lossy().into_owned());
-            (new_stamp,head.etag,"pulled","Données Nextcloud appliquées. Le coffre est verrouillé ; l’état local précédent est conservé.")
+            (new_stamp,pull_head.ok_or("Version distante absente")?.etag,"pulled","Données Nextcloud appliquées. Le coffre est verrouillé ; l’état local précédent est conservé.")
         }
-        Action::Conflict=>unreachable!(),
+        Action::Conflict|Action::Deferred=>unreachable!(),
     };
     let message=match save_baseline(&path,&credential,new_stamp.clone(),etag.clone()){Ok(())=>message.to_string(),Err(e)=>format!("{message} État local non mémorisé : {e}. Relancez une comparaison.")};
     Ok(SyncResult{state:state.into(),message,local_stamp:new_stamp,remote_etag:etag,recovery})
@@ -178,6 +207,18 @@ mod tests{
         assert_eq!(merge_records(&[a.clone()],&[],&[changed.clone()]).unwrap(),None);
         assert_eq!(merge_records(&[a.clone()],&[changed],&[other]).unwrap(),None);
         assert!(merge_records(&[a.clone(),a],&[],&[]).is_err());
+    }
+    #[test]fn background_never_replaces_local_state(){
+        assert_eq!(restrict_pull(Action::Pull,false),Action::Deferred);
+        assert_eq!(restrict_pull(Action::Pull,true),Action::Pull);
+        assert_eq!(restrict_pull(Action::Push,false),Action::Push);
+        assert_eq!(restrict_pull(Action::Equal,false),Action::Equal);
+        assert_eq!(restrict_pull(Action::Conflict,false),Action::Conflict);
+        let b=Baseline{url:String::new(),username:String::new(),stamp:"published".into(),etag:"\"verified\"".into()};
+        // A local edit after capturing/publishing the earlier snapshot is
+        // still detected as a push, not accidentally marked synchronized.
+        assert_eq!(decide(false,false,"new-edit",Some("\"verified\""),Some(&b)),Action::Push);
+        assert_eq!(decide(false,false,"new-edit",Some("\"new-remote\""),Some(&b)),Action::Conflict);
     }
     #[test]fn conditional_and_conflict_decisions(){
         let base=Baseline{url:String::new(),username:String::new(),stamp:"A".into(),etag:"\"1\"".into()};
