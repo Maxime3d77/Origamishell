@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.15-alpha
+- Profils HTTPS : compte de type mot de passe du coffre associé à une origine et à un utilisateur, confirmation explicite, remplissage à la demande dans le navigateur natif.
+- Option expérimentale de connexion automatique après chargement (une seule tentative si le coffre est déverrouillé). Soumission uniquement pour un formulaire POST de même origine et sans cible/attribut de soumission dérogatoire ni OTP détecté ; saisie/validation manuelle pour les formulaires incompatibles.
+- Liaison de la session native au profil enregistré, refus si le profil ou la confiance TLS a changé, aucun secret renvoyé au frontend ni accès aux commandes locales depuis la page distante. Aucun mot de passe transmis au navigateur externe.
+- Tests JS de formulaires synthétiques, tests Rust de liaison/configuration/coffre. Compilation et recette des firmwares réels Windows/Linux à valider.
+
 ## 0.8.14-alpha
 - Administration HTTPS : exception de certificat non reconnu par empreinte SHA-256 de la feuille, enregistrée par profil après confirmation explicite ; vide = vérification native stricte. Affichage du refus dans la barre locale et copie de l’empreinte présentée. Une empreinte nouvelle ou un changement d’origine exige une nouvelle confirmation.
 - Traitement de l’erreur TLS dans WebKitGTK et WebView2 avant la première navigation, comparaison de l’origine et du certificat exacts. Contextes privés isolés (WebKitGTK éphémère, répertoire temporaire propre à chaque session Windows). Aucun changement du magasin système ni désactivation globale de TLS.

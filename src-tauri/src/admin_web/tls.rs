@@ -2,6 +2,7 @@
 //! changes, TLS proxy or network probe: the actual failing handshake provides
 //! the leaf certificate. A saved fingerprint is an exception, not PKI pinning.
 use super::WebEvent;
+use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 use origamishell_core::web_target;
 use tauri::{ipc::Channel,webview::PlatformWebview,Url,Webview};
 
@@ -22,10 +23,10 @@ impl SessionProfile{
     pub fn directory(&self)->std::path::PathBuf{self.0.path().to_path_buf()}
 }
 
-pub async fn prepare(browser:&Webview,origin:Url,pin:String,output:Channel<WebEvent>,profile:SessionProfile)->Result<(),String>{
+pub async fn prepare(browser:&Webview,origin:Url,pin:String,output:Channel<WebEvent>,profile:SessionProfile,rejected:Arc<AtomicBool>)->Result<(),String>{
     let (tx,rx)=tokio::sync::oneshot::channel();
     browser.with_webview(move |native|{
-        let result=install(native,origin,pin,output,profile);
+        let result=install(native,origin,pin,output,profile,rejected);
         let _=tx.send(result);
     }).map_err(|e|e.to_string())?;
     // Do not navigate until the main-thread callback confirmed installation.
@@ -35,7 +36,7 @@ pub async fn prepare(browser:&Webview,origin:Url,pin:String,output:Channel<WebEv
 }
 
 #[cfg(target_os="linux")]
-fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>,_profile:SessionProfile)->Result<(),String>{
+fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>,_profile:SessionProfile,rejected:Arc<AtomicBool>)->Result<(),String>{
     use gio::prelude::TlsCertificateExt;
     use webkit2gtk::{WebContextExt,WebViewExt,TLSErrorsPolicy};
     let view=native.inner();
@@ -63,6 +64,7 @@ fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>
                 }
             }
         }
+        rejected.store(true,Ordering::Release);
         let _=output.send(WebEvent::Certificate{sha256:sha,accepted:false});
         // Suppress the default error page; the trusted local bar reports why.
         true
@@ -71,7 +73,7 @@ fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>
 }
 
 #[cfg(windows)]
-fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>,profile:SessionProfile)->Result<(),String>{
+fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>,profile:SessionProfile,rejected:Arc<AtomicBool>)->Result<(),String>{
     use webview2_com::{Microsoft::Web::WebView2::Win32::*,take_pwstr,ServerCertificateErrorDetectedEventHandler};
     use windows::core::Interface;
     let err=|e:windows::core::Error|format!("Gestion TLS WebView2 indisponible : {e}");
@@ -86,14 +88,14 @@ fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>
             // Keep the unique data directory alive for the lifetime of the
             // handler (best-effort cleanup when the controller releases it).
             let _keep_alive=&profile;
-            let Some(args)=args else{return Ok(())};
+            let Some(args)=args else{rejected.store(true,Ordering::Release);return Ok(())};
             // Fail closed on every error, even if extracting the cert fails.
             args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
             let mut uri=Default::default();
             let result=args.RequestUri(&mut uri);
             let uri=take_pwstr(uri);
-            if result.is_err(){return Ok(())}
-            let Ok(request)=Url::parse(&uri) else{return Ok(())};
+            if result.is_err(){rejected.store(true,Ordering::Release);return Ok(())}
+            let Ok(request)=Url::parse(&uri) else{rejected.store(true,Ordering::Release);return Ok(())};
             if !web_target::allows_navigation(&origin,&request){return Ok(())}
             let sha=(||{
                 let cert=args.ServerCertificate().ok()?;
@@ -104,7 +106,7 @@ fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>
                 web_target::certificate_sha256_from_pem(&pem)
             })().unwrap_or_default();
             let accepted=web_target::certificate_exception_matches(&origin,&request,&pin,&sha);
-            if accepted{args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;}
+            if accepted{args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;}else{rejected.store(true,Ordering::Release);}
             let _=output.send(WebEvent::Certificate{sha256:sha,accepted});
             Ok(())
         }));
@@ -115,6 +117,6 @@ fn install(native:PlatformWebview,origin:Url,pin:String,output:Channel<WebEvent>
 }
 
 #[cfg(not(any(windows,target_os="linux")))]
-fn install(_native:PlatformWebview,_origin:Url,_pin:String,_output:Channel<WebEvent>,_profile:SessionProfile)->Result<(),String>{
+fn install(_native:PlatformWebview,_origin:Url,_pin:String,_output:Channel<WebEvent>,_profile:SessionProfile,_rejected:Arc<AtomicBool>)->Result<(),String>{
     Err("Gestion TLS native non disponible sur cette plateforme.".into())
 }

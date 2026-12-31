@@ -24,7 +24,7 @@ test('reject ambiguous addresses, reserved webview origins and unsafe initial pa
   for(const port of [0,65536,443.5,'443'])assert.throws(()=>webProfileUrl({...host,port}));
 });
 
-test('web cannot use a vault account, SSH key, username or tmux; strict PQ fails closed',()=>{
+test('web requires a bound username and password account, excludes SSH key and tmux; strict PQ fails closed',()=>{
   for(const patch of [{credential_id:'vault-id'},{username:'admin'},{identity:'/path/key'},{tmux:true}])assert.ok(validateHost({...host,...patch}));
   assert.equal(validateHost({...host,quantum_policy:'require'}),'');
   assert.throws(()=>webProfileConnectable({...host,quantum_policy:'require'}),/post-quantique/);
@@ -81,4 +81,24 @@ test('new or changed HTTPS certificate exception requires explicit confirmation'
   assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,port:8443}),true);
   assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,web_certificate_sha256:'cd'.repeat(32)}),true);
   assert.equal(certificateExceptionNeedsConfirmation(saved,{...saved,web_certificate_sha256:''}),false);
+});
+
+import {webLoginNeedsConfirmation,validWebUsername} from '../src/web-profile.js';
+test('web credential binding and auto-login are opt-in and validated',()=>{
+  const bound={...host,credential_id:'pw',username:'root@pam',web_auto_login:true};
+  assert.equal(validateHost(bound),'');
+  assert.equal(validateHost({...bound,web_auto_login:false}),'');
+  assert.ok(validateHost({...bound,web_auto_login:'true'}));
+  assert.ok(validateHost({...bound,credential_id:''}));
+  assert.ok(validateHost({...bound,username:''}));
+  assert.ok(validateHost({...host,web_auto_login:true}));
+  assert.ok(validateHost({...bound,protocol:'ssh',username:'root'}));
+  assert.ok(validWebUsername('admin@example.test'));
+  assert.ok(!validWebUsername('admin\nroot'));
+  assert.equal(webLoginNeedsConfirmation(host,bound),true);
+  assert.equal(webLoginNeedsConfirmation(bound,{...bound,web_embedded:true}),false);
+  for(const patch of [{credential_id:'other'},{username:'other'},{web_auto_login:false},{address:'other.test'},{port:8443},{web_path:'/other'},{web_certificate_sha256:'a'.repeat(64)}]){
+    assert.equal(webLoginNeedsConfirmation(bound,{...bound,...patch}),true);
+  }
+  assert.equal(webLoginNeedsConfirmation(bound,{...bound,credential_id:'',username:'',web_auto_login:false}),false);
 });

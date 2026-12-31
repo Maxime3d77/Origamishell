@@ -104,7 +104,7 @@ mod tests{
             assert!(https_target("ilo.example.org",443,path).is_err(),"{path}");
         }
     }
-    #[test]fn accepts_web_config_but_refuses_vault_and_required_pq(){
+    #[test]fn accepts_web_config_but_requires_bound_username_and_refuses_required_pq(){
         let mut h:Host=serde_json::from_value(serde_json::json!({"id":"web","name":"iLO","address":"ilo.example.org","username":"","port":443,"protocol":"web"})).unwrap();
         assert!(h.validate().is_ok());assert!(target(&h).is_ok());
         h.credential_id="secret".into();assert!(h.validate().is_err());h.credential_id.clear();

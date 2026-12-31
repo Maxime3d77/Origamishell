@@ -246,6 +246,14 @@ impl Vault {
         }
         Ok(Zeroizing::new(record.value.clone()))
     }
+    pub fn web_password(&mut self,id:&str,username:&str)->Result<Zeroizing<String>>{
+        let record=self.access()?.records.iter().find(|r|r.id==id).ok_or("Compte HTTPS du coffre introuvable.")?;
+        if record.kind!="password"||(!record.username.is_empty()&&record.username!=username)||
+            !crate::web_login::valid_username(username)||record.value.len()>16384{
+            return Err("Le compte HTTPS doit correspondre à un mot de passe du coffre et à l’utilisateur du profil.".into())
+        }
+        Ok(Zeroizing::new(record.value.clone()))
+    }
     pub(crate) fn sync_capture(&mut self,config:&crate::Config)->Result<(Zeroizing<Vec<u8>>,String,bool)>{
         self.sync_capture_with_touch(config,true)
     }
@@ -538,6 +546,18 @@ mod tests{
         assert!(Vault::decode_snapshot(&backup,"wrong".into()).is_err());
         let mut env:Envelope=serde_json::from_slice(&backup).unwrap();let mut ct=STANDARD.decode(env.ciphertext).unwrap();ct[0]^=1;env.ciphertext=STANDARD.encode(ct);
         assert!(Vault::decode_snapshot(&serde_json::to_vec(&env).unwrap(),"test maître sauvegarde".into()).is_err());
+    }
+    #[test]fn web_password_checks_kind_username_and_lock(){
+        let dir=tempfile::tempdir().unwrap();
+        let mut vault=Vault::new(dir.path().join("vault.json"));
+        vault.create("master test phrase for web".into()).unwrap();
+        vault.put(Secret{id:"pw".into(),label:"device".into(),username:"admin".into(),kind:"password".into(),value:"fake-device-password".into(),passphrase:String::new()}).unwrap();
+        vault.put(Secret{id:"note".into(),label:"note".into(),username:"admin".into(),kind:"note".into(),value:"not-a-password".into(),passphrase:String::new()}).unwrap();
+        assert_eq!(vault.web_password("pw","admin").unwrap().as_str(),"fake-device-password");
+        assert!(vault.web_password("pw","other").is_err());
+        assert!(vault.web_password("note","admin").is_err());
+        assert!(vault.web_password("pw","").is_err());
+        vault.lock();assert!(vault.web_password("pw","admin").is_err());
     }
     #[test]fn vault_roundtrip_and_tamper(){
         let folder=std::env::temp_dir().join(format!("origami-vault-{}",std::process::id()));let path=folder.join("vault.json");

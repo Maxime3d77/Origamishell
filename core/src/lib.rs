@@ -16,6 +16,7 @@ fn default_protocol() -> String { "ssh".into() }
 fn default_quantum_policy()->String{"prefer".into()}
 pub mod quantum;
 pub mod web_target;
+pub mod web_login;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Host {
@@ -36,6 +37,7 @@ pub struct Host {
     #[serde(default,skip_serializing_if="String::is_empty")] pub web_path: String,
     #[serde(default,skip_serializing_if="is_false")] pub web_embedded: bool,
     #[serde(default,skip_serializing_if="String::is_empty")] pub web_certificate_sha256: String,
+    #[serde(default,skip_serializing_if="is_false")] pub web_auto_login: bool,
     #[serde(default)] pub icon: String,
     #[serde(default)] pub tmux: bool,
     #[serde(default="default_quantum_policy")] pub quantum_policy:String,
@@ -53,8 +55,12 @@ impl Host {
         if !self.web_certificate_sha256.is_empty() && (self.protocol!="web" || !web_target::valid_certificate_sha256(&self.web_certificate_sha256)) {
             return Err("Empreinte de certificat HTTPS invalide (SHA-256, 64 caractères hexadécimaux minuscules).".into())
         }
+        if self.web_auto_login&&(self.protocol!="web"||self.credential_id.is_empty()){return Err("Connexion web automatique réservée à un profil HTTPS associé au coffre.".into())}
         if self.protocol=="web" {
-            if !self.username.is_empty()||!self.identity.is_empty()||!self.credential_id.is_empty()||self.tmux{return Err("Web : saisie des identifiants dans le navigateur uniquement.".into())}
+            if !self.identity.is_empty()||self.tmux{return Err("Web : clé SSH et tmux non autorisés.".into())}
+            if self.credential_id.is_empty(){
+                if !self.username.is_empty(){return Err("Web : utilisateur enregistré uniquement avec un compte du coffre.".into())}
+            }else if !web_login::valid_username(&self.username){return Err("Utilisateur HTTPS du coffre invalide.".into())}
             web_target::https_target(&self.address,self.port,&self.web_path)?;
         } else if self.protocol=="vnc" {
             if !self.username.is_empty()||!self.identity.is_empty()||!self.credential_id.is_empty()||self.tmux{return Err("VNC : authentification dans TigerVNC uniquement".into())}
@@ -365,7 +371,7 @@ impl Sessions {
 mod tests {
     use super::*;
     fn host() -> Host {
-        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(),web_embedded:false,web_certificate_sha256:String::new(), icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
+        Host { id: "1".into(), name: "test".into(), address: "example.org".into(), username: "admin".into(), port: 22, group: "test".into(), identity: "".into(), environment: "".into(), favorite: false, terminal_theme: "".into(), credential_id: "".into(), protocol: "ssh".into(), rdp: rdp::RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(),web_embedded:false,web_certificate_sha256:String::new(),web_auto_login:false, icon: String::new(), tmux: false, quantum_policy:"prefer".into() }
     }
     #[test] fn tmux_name_is_stable_and_shell_safe() {
         let cmd=tmux_command("host'; rm -rf /");

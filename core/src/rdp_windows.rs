@@ -160,7 +160,7 @@ mod tests{
     use super::*;
     #[test]
     fn encrypted_profile_and_manual_profile(){
-        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(),web_embedded:false,web_certificate_sha256:String::new(),icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
+        let mut h=crate::Host {id:"test".into(), name:"Test".into(), address:"rdp.example.test".into(), username:"alice".into(),port:3389,group:String::new(),identity:String::new(),environment:String::new(),favorite:false,terminal_theme:String::new(),credential_id:"vault-id".into(),protocol:"rdp".into(),rdp:RdpOptions::default(),vnc:crate::vnc::Options::default(),web_path:String::new(),web_embedded:false,web_certificate_sha256:String::new(),web_auto_login:false,icon:String::new(),tmux:false,quantum_policy:"prefer".into()};
         h.rdp.domain="EXAMPLE".into();
         let secret="tést-密碼-🔑";
         let encrypted=encrypt_password(secret).unwrap();

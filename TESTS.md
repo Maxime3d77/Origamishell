@@ -1,5 +1,13 @@
 # Vérifications de l'alpha
 
+## Recette 0.8.15-alpha — Coffre et authentification HTTPS
+
+- Tests JS avec DOM synthétique : formulaire unique, remplissage à la demande et demande de soumission POST, refus de mauvaise origine/port/HTTP/frame, action externe/GET/cible ou bouton dérogatoire, champs cachés/ambigus/occupés/changement de mot de passe, AJAX et MFA sans soumission automatique. Tests Rust : profil enregistré et liaison compte/utilisateur/origine/chemin/empreinte, types de secrets, coffre verrouillé, JSON échappé.
+- Recette native **à réaliser** Windows WebView2 et Linux WebKitGTK, en onglet et fenêtre séparée : compte associé à un serveur de recette, certificat approuvé ou exception SHA-256 confirmée. Ouvrir le profil sans auto, remplir depuis l’onglet, contrôler les champs et valider sur le site. Tester coffre verrouillé, annulation du déverrouillage, suppression ou changement du compte, changement d’adresse/port/chemin/empreinte dans le profil avant reconnexion.
+- Activer l’automatisme et ouvrir avec coffre déverrouillé : une demande de soumission maximum par ouverture. Tester coffre verrouillé (aucune soumission), authentification échouée, rechargement, redirection et formulaire dynamique/OTP. Vérifier qu’aucune boucle de connexion ni tentative automatique supplémentaire n’est produite. Le résultat de l’authentification ne doit pas être annoncé comme réussi sur la seule soumission.
+- Refuser un certificat puis tenter le remplissage ; aucun secret ne doit être transmis. Tester deux profils simultanés (comptes distincts), fermeture/reconnexion rapide, édition/synchronisation du profil pendant une session, accès aux commandes locales depuis la page distante, navigateur externe. Vérifier absence de secret dans les événements de la vue locale/configuration/logs et impossibilité de déclencher la commande depuis la page distante.
+- Tester différentes générations iDRAC/iLO/IPMI, Proxmox et TrueNAS. L’adaptation aux formulaires spécifiques des firmwares et leur compatibilité ne sont pas garanties par les tests synthétiques. Le coffre verrouillé bloque les nouveaux remplissages sans effacer les identifiants déjà saisis dans la page.
+
 ## Recette 0.8.14-alpha — Exceptions TLS HTTPS
 
 - Tests JS/Rust : valeur absente = mode strict, empreinte SHA-256 canonique, normalisation des formats saisis, rejet des valeurs invalides et des autres protocoles, confirmation si empreinte/origine changée, SHA-256 du DER, refus d’une autre empreinte ou origine lors d’une erreur TLS.

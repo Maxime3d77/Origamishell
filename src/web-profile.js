@@ -25,6 +25,16 @@ export function certificateExceptionNeedsConfirmation(previous,next){
   if(previous?.protocol!=='web'||previous.web_certificate_sha256!==next.web_certificate_sha256)return true;
   return new URL(webProfileUrl(previous)).origin!==new URL(webProfileUrl(next)).origin;
 }
+export function validWebUsername(value){
+  return typeof value==='string'&&value.trim().length>0&&new TextEncoder().encode(value).length<=200&&!/[\x00-\x1f\x7f-\x9f]/.test(value);
+}
+export function webLoginNeedsConfirmation(previous,next){
+  if(!next.credential_id)return false;
+  if(previous?.protocol!=='web'||previous.credential_id!==next.credential_id||
+    previous.username!==next.username||!!previous.web_auto_login!==!!next.web_auto_login||
+    (previous.web_certificate_sha256||'')!==(next.web_certificate_sha256||''))return true;
+  return webProfileUrl(previous)!==webProfileUrl(next);
+}
 export function webProfileConnectable(host){
   if(host.protocol!=='web')throw Error('Profil d’administration web requis.');
   if(host.web_certificate_sha256!==undefined&&host.web_certificate_sha256!==''&&!validCertificateSha256(host.web_certificate_sha256))throw Error('Empreinte de certificat HTTPS invalide.');
