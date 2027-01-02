@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.17-alpha
+- Synchronisation Nextcloud planifiée : comparaison et envoi en arrière-plan pendant les sessions, sans bloquer les modifications locales pendant les requêtes réseau.
+- Réception différée : nouvelle comparaison dès que le poste est libre, contrôle de révision et application protégée ; copie de récupération et verrouillage du coffre conservés. Indicateur de statut dans la barre inférieure.
+- Vérification de l’autorisation avant publication, état de référence associé à la révision effectivement envoyée ; conflits et modifications concurrentes signalés, jamais écrasés automatiquement. Tests de planification et de décision ; recette sur deux postes avec Nextcloud réel requise.
+
+## 0.8.16-alpha
+- Reprise SFTP récursive explicite en envoi et téléchargement : comparaison des préfixes avant la première écriture, fichiers complets conservés, partiels complétés, absents créés exclusivement, vérification finale.
+- Refus des conflits de contenu, types incompatibles, liens et éléments supplémentaires. Tests avec serveur OpenSSH SFTP et compilations Windows, DEB et AppImage réussis.
+
 ## 0.8.15-alpha
 - Profils HTTPS : compte de type mot de passe du coffre associé à une origine et à un utilisateur, confirmation explicite, remplissage à la demande dans le navigateur natif.
 - Option expérimentale de connexion automatique après chargement (une seule tentative si le coffre est déverrouillé). Soumission uniquement pour un formulaire POST de même origine et sans cible/attribut de soumission dérogatoire ni OTP détecté ; saisie/validation manuelle pour les formulaires incompatibles.

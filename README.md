@@ -54,7 +54,7 @@ Ces nouveautés doivent passer la recette CI et les essais sur des serveurs rée
 
 ### Nouveautés 0.8.2-alpha
 
-- **Synchronisation Nextcloud planifiée** : 5, 15, 30 ou 60 minutes. Phrase stockée dans le coffre chiffré local, sans prolonger son délai de verrouillage. Le poste doit être ouvert, le coffre déverrouillé et les sessions/éditeurs fermés. Conflits : pause et choix manuel, jamais d’écrasement automatique.
+- **Synchronisation Nextcloud planifiée** : 5, 15, 30 ou 60 minutes. Phrase stockée dans le coffre chiffré local, sans prolonger son délai de verrouillage. Le poste et le coffre doivent être ouverts. Comparaison et envoi en arrière-plan sans fermer les sessions ; réception différée jusqu’à la fermeture des sessions, transferts, dialogues et éditeurs. Conflits : pause et choix manuel, jamais d’écrasement automatique.
 - **Glisser-déposer natif** : fichiers et dossiers depuis l'explorateur Windows/Linux vers le panneau distant SFTP ou le terminal SSH. Vérification du chemin et du droit d'écriture sur le canal authentifié avant le transfert, progression et annulation. Aucun écrasement ni suivi de liens symboliques.
 - **VNC** : options par profil pour presse-papiers texte, lecture seule et plein écran, toujours via TigerVNC et sa validation du certificat. L'affichage dans un onglet et l'intégration complète du client Windows restent à réaliser.
 
@@ -192,10 +192,10 @@ Dans l'application : **Préférences → Mises à jour**. La nouvelle version es
 1. Autorisez Nextcloud via SSO ou enregistrez le mot de passe d'application sur chaque poste (case de mémorisation).
 2. Effectuez une première synchronisation manuelle avec la même phrase de synchronisation forte sur chaque poste ; vérifiez ou résolvez tout conflit.
 3. Dans **Préférences → Sauvegarde cloud**, saisissez de nouveau la phrase, sélectionnez un intervalle (5/15/30/60 minutes) puis cliquez sur **Appliquer l'intervalle**.
-4. Le statut indique le résultat du dernier passage, une attente (coffre verrouillé, session ouverte) ou un conflit. Après réception d'un état distant, le coffre est verrouillé et une copie de récupération est conservée. Déverrouillez-le pour reprendre.
+4. Le statut dans la barre inférieure et les préférences indique le dernier passage, l’attente du coffre, une réception différée ou un conflit. Après réception d'un état distant, le coffre est verrouillé et une copie de récupération est conservée. Déverrouillez-le pour reprendre.
 5. Pour arrêter, choisissez **Désactivé** et appliquez. La phrase reste chiffrée dans le coffre du poste. Elle n'est ni transmise en clair ni incluse dans l'état portable synchronisé.
 
-La planification ne fonctionne que lorsque l'application est ouverte et inactive (sans sessions, transferts, dialogues ou éditeurs). Elle ne remplace pas les sauvegardes versionnées. Mettez tous les postes à jour avant d'utiliser les nouvelles options VNC synchronisées.
+La planification fonctionne tant que l’application est ouverte et le coffre déverrouillé : les comparaisons et envois n’interrompent pas les sessions en cours. Les dialogues ouverts retardent le départ d’un passage ; si une version distante doit être reçue, elle est différée puis recomparée dès que les sessions, dialogues, transferts et éditeurs sont fermés. Une modification locale survenue pendant un envoi est conservée pour le passage suivant : c’est la révision effectivement envoyée qui est mémorisée. Les opérations cloud manuelles attendent la fin d’un passage en cours. Elle ne remplace pas les sauvegardes versionnées. Mettez tous les postes à jour avant d'utiliser les nouvelles options VNC synchronisées.
 
 ## Déposer des fichiers directement dans SSH/SFTP
 

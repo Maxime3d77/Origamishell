@@ -342,16 +342,17 @@ fn cloud_sync_remember(window:tauri::Webview,state:State<AppState>,phrase:String
     state.vault.lock().map_err(|e|e.to_string())?.remember_sync_phrase(&config.cloud_url,&config.cloud_username,phrase)
 }
 #[tauri::command]
-async fn cloud_sync_auto(window:tauri::Webview,state:State<'_,AppState>)->Result<origamishell_core::sync::SyncResult,String>{
+async fn cloud_sync_auto(window:tauri::Webview,state:State<'_,AppState>,allow_pull:Option<bool>)->Result<origamishell_core::sync::SyncResult,String>{
     if window.label()!="main"{return Err("Fenêtre de synchronisation non autorisée.".into())}
-    if !state.editors.lock().map_err(|e|e.to_string())?.is_empty()||!state.sessions.is_empty()?||!state.rdp.is_empty()?||!state.vnc.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty(){
+    let allow_pull=allow_pull.unwrap_or(false);
+    if allow_pull&&(!state.editors.lock().map_err(|e|e.to_string())?.is_empty()||!state.sessions.is_empty()?||!state.rdp.is_empty()?||!state.vnc.is_empty()?||!state.transfers.lock().map_err(|e|e.to_string())?.is_empty()){
         return Err("Synchronisation reportée : session, éditeur ou transfert ouvert.".into())
     }
     if state.pending_restore.lock().map_err(|e|e.to_string())?.is_some(){return Err("Synchronisation reportée : restauration préparée.".into())}
     let service=state.backup.clone();let path=state.config_path.clone();let lock=state.config_lock.clone();let vault=state.vault.clone();
     tauri::async_runtime::spawn_blocking(move||{
         let _gate=service.operation_guard()?;
-        origamishell_core::sync::run_automatic(&path,&lock,&vault)
+        origamishell_core::sync::run_automatic(&path,&lock,&vault,allow_pull)
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
